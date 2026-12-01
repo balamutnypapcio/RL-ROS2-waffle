@@ -43,32 +43,31 @@ RUNS_DIR = ROOT / "runs"
 # Curriculum stages: keyword arguments of NavEnv.set_difficulty(), from easy to the target task.
 # n_obstacles is a (min, max) range drawn per episode; maze/rooms ignore it.
 STAGES = [
-    # 0-5M: adapt to the 0.7 m blocks
+    dict(mode="random", n_obstacles=(0, 3), min_dist_cells=2, max_steps=500),
+    dict(mode="random", n_obstacles=(3, 7), min_dist_cells=3, max_steps=1000),
     dict(mode="random", n_obstacles=(7, 12), min_dist_cells=5, max_steps=1000),
-    # 5-10M: rooms 2x more often than random blocks
+    # rooms 2x more often than random blocks
     dict(
         mode=("random", "rooms", "rooms"),
         n_obstacles=(7, 12),
         min_dist_cells=5,
         max_steps=1500,
     ),
-    # 10-20M: mazes join (paths up to ~30 m)
+    # mazes join (paths up to ~30 m)
     dict(
         mode=("random", "rooms", "rooms", "maze", "maze"),
         n_obstacles=(7, 12),
         min_dist_cells=5,
         max_steps=2500,
     ),
-    # 20-30M: random blocks rare (~15%) instead of gone, so they are not forgotten
-    dict(
-        mode=("random", "rooms", "rooms", "rooms", "maze", "maze", "maze"),
-        n_obstacles=(7, 12),
-        min_dist_cells=5,
-        max_steps=2500,
-    ),
 ]
-STAGE_STARTS = [0, 5_000_000, 10_000_000, 20_000_000]
-
+STAGE_STARTS = [
+    0,
+    500_000,
+    1_000_000,
+    2_500_000,
+    8_000_000,
+]  # long run; short runs give --stage-starts
 STATS_WINDOW = (
     100  # recent training episodes used for the logged success / outcome rates
 )
@@ -179,6 +178,13 @@ def parse_args() -> argparse.Namespace:
         default=[],
         metavar="NAME=VALUE",
         help=f"change reward weights, e.g. --reward goal=100 time=0 (names: {', '.join(REWARD)})",
+    )
+    parser.add_argument(
+        "--stage-starts",
+        type=int,
+        nargs="+",
+        default=None,
+        help="env step where each stage of STAGES starts (default: STAGE_STARTS)",
     )
     # PPO hyperparameters: override PPO_KWARGS (new model) or the values stored in --init-model
     ppo = parser.add_argument_group(
@@ -295,7 +301,7 @@ def main() -> None:
             [0],
         )  # one fixed stage for the whole run
     else:
-        stages, stage_starts = STAGES, STAGE_STARTS
+        stages, stage_starts = STAGES, args.stage_starts or STAGE_STARTS
     overrides = {
         k: getattr(args, k) for k in PPO_OVERRIDES if getattr(args, k) is not None
     }
