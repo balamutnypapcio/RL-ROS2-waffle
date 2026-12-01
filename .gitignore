@@ -8,8 +8,14 @@ build/
 # LiDAR logs written by show_layout.py --log-mode file
 lidar_data.txt
 
-# Training output of train_ppo.py: runs/<name>/ goes to git WITHOUT model files
-# (config, metrics, plots, eval, TensorBoard logs). Models worth keeping are published
-# as GitHub Releases and listed in MODELS.md.
+# Training output of train_ppo.py: runs/<name>/ goes to git with its final_model.zip and
+# best_model.zip (~2 MB each), so every run's model can be tested later. Checkpoints stay out.
+# The best models are also published as GitHub Releases (MODELS.md).
 runs/**/checkpoints/
 runs/_logs/
+
+# LaTeX build files (project_log.tex and the .pdf stay in git)
+report/*.aux
+report/*.log
+report/*.out
+report/*.synctex.gz
