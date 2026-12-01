@@ -23,53 +23,75 @@ from multiprocessing import Pool
 from pathlib import Path
 
 import matplotlib
-matplotlib.use("Agg")   # draw to files only, no window
+
+matplotlib.use("Agg")  # draw to files only, no window
 import matplotlib.pyplot as plt
 import numpy as np
 
 from tb3_nav.layout_generator import WALL, bfs_distances
 from tb3_nav.make_scene import ROOT
-from tb3_nav.nav_env import FRAME_SKIP, NavEnv, visit_map_size
+from tb3_nav.nav_env import FRAME_SKIP, NavEnv
 
 BENCH_DIR = ROOT / "tests" / "benchmark"
-SEED_OFFSET = 20_000    # map seeds 20000, 20001, ... (the same maps as all earlier tests)
+SEED_OFFSET = 20_000  # map seeds 20000, 20001, ... (the same maps as all earlier tests)
 # Map type -> NavEnv settings. Don't change them, or old results stop being comparable.
 TESTS = {
     "random": dict(n_obstacles=(7, 12), min_dist_cells=5, max_steps=1000),
-    "rooms":  dict(n_obstacles=(7, 12), min_dist_cells=5, max_steps=1000),
-    "maze":   dict(n_obstacles=(8, 15), min_dist_cells=5, max_steps=2500),
+    "rooms": dict(n_obstacles=(7, 12), min_dist_cells=5, max_steps=1000),
+    "maze": dict(n_obstacles=(8, 15), min_dist_cells=5, max_steps=2500),
 }
 OUTCOMES = ("goal", "collision", "timeout")
 COLORS = {"goal": "#2a9d8f", "collision": "#e76f51", "timeout": "#e9c46a"}
-N_PATHS = 6             # paths drawn per map type in trajectories.png
-ROBOT_HALF_WIDTH = 0.17  # [m] used to decide if the straight line to the goal is blocked
+N_PATHS = 6  # paths drawn per map type in trajectories.png
+ROBOT_HALF_WIDTH = (
+    0.17  # [m] used to decide if the straight line to the goal is blocked
+)
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run the standard benchmark for one model.")
+    parser = argparse.ArgumentParser(
+        description="Run the standard benchmark for one model."
+    )
     parser.add_argument("model", type=Path, nargs="?", help="model .zip file")
-    parser.add_argument("--name", type=str, help="result folder name (default: model file name)")
-    parser.add_argument("--episodes", type=int, default=200, help="maps per map type (default: 200)")
-    parser.add_argument("--workers", type=int, default=os.cpu_count(), help="parallel processes")
-    parser.add_argument("--out", type=Path, default=BENCH_DIR, help="results folder (default: tests/benchmark)")
-    parser.add_argument("--compare-only", action="store_true", help="only redraw comparison.png")
+    parser.add_argument(
+        "--name", type=str, help="result folder name (default: model file name)"
+    )
+    parser.add_argument(
+        "--episodes", type=int, default=200, help="maps per map type (default: 200)"
+    )
+    parser.add_argument(
+        "--workers", type=int, default=os.cpu_count(), help="parallel processes"
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=BENCH_DIR,
+        help="results folder (default: tests/benchmark)",
+    )
+    parser.add_argument(
+        "--compare-only", action="store_true", help="only redraw comparison.png"
+    )
     return parser.parse_args()
 
 
 # ----------------------------- driving (runs in worker processes) -------------------------
-_model = None   # every worker process loads its own copy of the model ...
-_envs = {}      # ... and keeps one environment per map type
+_model = None  # every worker process loads its own copy of the model ...
+_envs = {}  # ... and keeps one environment per map type
 
 
 def _init_worker(model_path: str) -> None:
     global _model
     import torch
-    torch.set_num_threads(1)    # many processes, so one thread each
+
+    torch.set_num_threads(1)  # many processes, so one thread each
     from stable_baselines3 import PPO
+
     _model = PPO.load(model_path, device="cpu")
 
 
-def goal_hidden(start: np.ndarray, goal: np.ndarray, grid: np.ndarray, cell: float) -> bool:
+def goal_hidden(
+    start: np.ndarray, goal: np.ndarray, grid: np.ndarray, cell: float
+) -> bool:
     """True if a robot-wide strip from start to goal crosses a wall cell (no line of sight)."""
     half = grid.shape[0] * cell / 2
     d = goal - start
@@ -79,16 +101,22 @@ def goal_hidden(start: np.ndarray, goal: np.ndarray, grid: np.ndarray, cell: flo
         for offset in (-ROBOT_HALF_WIDTH, 0.0, ROBOT_HALF_WIDTH):
             x, y = start + t * d + offset * normal
             col, row = int((x + half) // cell), int((y + half) // cell)
-            if 0 <= row < grid.shape[0] and 0 <= col < grid.shape[1] and grid[row, col] == WALL:
+            if (
+                0 <= row < grid.shape[0]
+                and 0 <= col < grid.shape[1]
+                and grid[row, col] == WALL
+            ):
                 return True
     return False
 
 
 def run_episode(task: tuple[str, int]) -> dict:
     mode, episode = task
-    n_inputs = _model.observation_space.shape[0]   # older models have fewer inputs (cut the rest)
+    n_inputs = _model.observation_space.shape[
+        0
+    ]  # older models have fewer inputs (cut the rest)
     if mode not in _envs:
-        _envs[mode] = NavEnv(mode=mode, **TESTS[mode], visit_map=visit_map_size(n_inputs))
+        _envs[mode] = NavEnv(mode=mode, **TESTS[mode])
     env = _envs[mode]
 
     obs, _ = env.reset(seed=SEED_OFFSET + episode)
@@ -109,7 +137,9 @@ def run_episode(task: tuple[str, int]) -> dict:
         outcome=info["outcome"],
         steps=info["steps"],
         goal_hidden=int(goal_hidden(start, goal, grid, env.placer.cell_size)),
-        path_cells=int(bfs_distances(grid, env.layout.start)[env.layout.goal]),  # shortest path in cells
+        path_cells=int(
+            bfs_distances(grid, env.layout.start)[env.layout.goal]
+        ),  # shortest path in cells
         straight_m=round(float(np.linalg.norm(goal - start)), 3),
         driven_m=round(float(np.linalg.norm(np.diff(path, axis=0), axis=1).sum()), 3),
         end_goal_dist_m=round(float(np.linalg.norm(goal - path[-1])), 3),
@@ -133,12 +163,22 @@ def summarize(rows: list[dict]) -> dict:
         summary[mode] = dict(
             episodes=len(r),
             **{f"{o}_rate": round(float(np.mean(outcome == o)), 3) for o in OUTCOMES},
-            goal_rate_visible=round(float(goal[~hidden].mean()), 3) if (~hidden).any() else None,
-            goal_rate_hidden=round(float(goal[hidden].mean()), 3) if hidden.any() else None,
+            goal_rate_visible=round(float(goal[~hidden].mean()), 3)
+            if (~hidden).any()
+            else None,
+            goal_rate_hidden=round(float(goal[hidden].mean()), 3)
+            if hidden.any()
+            else None,
             n_visible=int((~hidden).sum()),
             n_hidden=int(hidden.sum()),
-            median_steps_to_goal=float(np.median([x["steps"] for x in r if x["outcome"] == "goal"])) if goal.any() else None,
-            median_min_obstacle_dist_m=round(float(np.median([x["min_obstacle_dist_m"] for x in r])), 3),
+            median_steps_to_goal=float(
+                np.median([x["steps"] for x in r if x["outcome"] == "goal"])
+            )
+            if goal.any()
+            else None,
+            median_min_obstacle_dist_m=round(
+                float(np.median([x["min_obstacle_dist_m"] for x in r])), 3
+            ),
         )
     return summary
 
@@ -154,7 +194,14 @@ def plot_outcomes(summary: dict, name: str, path: Path) -> None:
         ax1.barh(modes, vals, left=left, color=COLORS[o], label=o)
         for i, v in enumerate(vals):
             if v >= 6:
-                ax1.text(left[i] + v / 2, i, f"{v:.0f}%", ha="center", va="center", fontsize=9)
+                ax1.text(
+                    left[i] + v / 2,
+                    i,
+                    f"{v:.0f}%",
+                    ha="center",
+                    va="center",
+                    fontsize=9,
+                )
         left += vals
     ax1.set_xlim(0, 100)
     ax1.invert_yaxis()
@@ -164,13 +211,19 @@ def plot_outcomes(summary: dict, name: str, path: Path) -> None:
 
     # right: success when the goal is visible from the start vs hidden behind walls
     x = np.arange(len(modes))
-    for k, (key, label, color) in enumerate([("visible", "goal visible", "#457b9d"),
-                                             ("hidden", "goal hidden", "#1d3557")]):
+    for k, (key, label, color) in enumerate(
+        [("visible", "goal visible", "#457b9d"), ("hidden", "goal hidden", "#1d3557")]
+    ):
         vals = [100 * (summary[m][f"goal_rate_{key}"] or 0) for m in modes]
         bars = ax2.bar(x + (k - 0.5) * 0.38, vals, 0.38, color=color, label=label)
         for b, m in zip(bars, modes):
-            ax2.text(b.get_x() + b.get_width() / 2, b.get_height() + 1,
-                     f"n={summary[m][f'n_{key}']}", ha="center", fontsize=8)
+            ax2.text(
+                b.get_x() + b.get_width() / 2,
+                b.get_height() + 1,
+                f"n={summary[m][f'n_{key}']}",
+                ha="center",
+                fontsize=8,
+            )
     ax2.set_xticks(x, modes)
     ax2.set_ylim(0, 105)
     ax2.set_ylabel("goal reached [%]")
@@ -185,7 +238,9 @@ def plot_outcomes(summary: dict, name: str, path: Path) -> None:
 
 def plot_paths(rows: list[dict], name: str, path: Path) -> None:
     modes = list(TESTS)
-    fig, axes = plt.subplots(len(modes), N_PATHS, figsize=(2.2 * N_PATHS, 2.3 * len(modes)))
+    fig, axes = plt.subplots(
+        len(modes), N_PATHS, figsize=(2.2 * N_PATHS, 2.3 * len(modes))
+    )
     for i, mode in enumerate(modes):
         for j in range(N_PATHS):
             ax = axes[i, j]
@@ -194,8 +249,14 @@ def plot_paths(rows: list[dict], name: str, path: Path) -> None:
             if r is None:
                 continue
             half = r["_grid"].shape[0] * r["_cell"] / 2
-            ax.imshow(r["_grid"], origin="lower", cmap="Greys", vmin=0, vmax=1.4,
-                      extent=(-half, half, -half, half))
+            ax.imshow(
+                r["_grid"],
+                origin="lower",
+                cmap="Greys",
+                vmin=0,
+                vmax=1.4,
+                extent=(-half, half, -half, half),
+            )
             p = r["_path"]
             ax.plot(p[:, 0], p[:, 1], color=COLORS[r["outcome"]], lw=1.5)
             ax.plot(*p[0], "o", color="#264653", ms=5)
@@ -210,8 +271,12 @@ def plot_paths(rows: list[dict], name: str, path: Path) -> None:
 def scene_info() -> dict:
     """Map / physics settings the benchmark runs with. Results are only comparable if these match."""
     env = NavEnv()
-    return dict(grid_size=int(env.placer.grid_size), cell_size_m=float(env.placer.cell_size),
-                physics_timestep_s=float(env.model.opt.timestep), frame_skip=FRAME_SKIP)
+    return dict(
+        grid_size=int(env.placer.grid_size),
+        cell_size_m=float(env.placer.cell_size),
+        physics_timestep_s=float(env.model.opt.timestep),
+        frame_skip=FRAME_SKIP,
+    )
 
 
 def compare_all(out: Path) -> None:
@@ -223,7 +288,9 @@ def compare_all(out: Path) -> None:
     scene = scene_info()
     skipped = [s["info"]["name"] for s in results if s["info"].get("scene") != scene]
     if skipped:
-        print(f"WARNING: skipped {len(skipped)} result(s) from another scene / without scene info: {skipped}")
+        print(
+            f"WARNING: skipped {len(skipped)} result(s) from another scene / without scene info: {skipped}"
+        )
     results = [s for s in results if s["info"].get("scene") == scene]
     if not results:
         return
@@ -232,14 +299,33 @@ def compare_all(out: Path) -> None:
 
     with open(out / "comparison.csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["name", "date", "mode", *[f"{o}_rate" for o in OUTCOMES], "goal_rate_visible", "goal_rate_hidden"])
+        w.writerow(
+            [
+                "name",
+                "date",
+                "mode",
+                *[f"{o}_rate" for o in OUTCOMES],
+                "goal_rate_visible",
+                "goal_rate_hidden",
+            ]
+        )
         for s in results:
             for m in TESTS:
                 r = s["results"][m]
-                w.writerow([s["info"]["name"], s["info"]["date"], m, *[r[f"{o}_rate"] for o in OUTCOMES],
-                            r["goal_rate_visible"], r["goal_rate_hidden"]])
+                w.writerow(
+                    [
+                        s["info"]["name"],
+                        s["info"]["date"],
+                        m,
+                        *[r[f"{o}_rate"] for o in OUTCOMES],
+                        r["goal_rate_visible"],
+                        r["goal_rate_hidden"],
+                    ]
+                )
 
-    fig, axes = plt.subplots(1, len(TESTS), figsize=(4 + 1.6 * len(names), 4.5), sharey=True)
+    fig, axes = plt.subplots(
+        1, len(TESTS), figsize=(4 + 1.6 * len(names), 4.5), sharey=True
+    )
     y = np.arange(len(names))
     for ax, mode in zip(axes, TESTS):
         left = np.zeros(len(names))
@@ -248,7 +334,14 @@ def compare_all(out: Path) -> None:
             ax.barh(y, vals, left=left, color=COLORS[o], label=o)
             for i, v in enumerate(vals):
                 if v >= 8:
-                    ax.text(left[i] + v / 2, i, f"{v:.0f}", ha="center", va="center", fontsize=8)
+                    ax.text(
+                        left[i] + v / 2,
+                        i,
+                        f"{v:.0f}",
+                        ha="center",
+                        va="center",
+                        fontsize=8,
+                    )
             left += vals
         ax.set_title(mode)
         ax.set_xlim(0, 100)
@@ -266,16 +359,23 @@ def compare_all(out: Path) -> None:
 def model_info(path: Path) -> dict:
     """Training steps and number of inputs of a model, read without loading the network."""
     import zipfile
+
     with zipfile.ZipFile(path) as z:
         data = json.loads(z.read("data"))
-    return dict(num_timesteps=data.get("num_timesteps"),
-                n_inputs=data.get("observation_space", {}).get("_shape", [None])[0])
+    return dict(
+        num_timesteps=data.get("num_timesteps"),
+        n_inputs=data.get("observation_space", {}).get("_shape", [None])[0],
+    )
 
 
 def git_commit() -> str:
     try:
-        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
-                              capture_output=True, text=True).stdout.strip()
+        return subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
     except OSError:
         return "unknown"
 
@@ -296,11 +396,15 @@ def main() -> None:
     tasks = [(m, ep) for m in reversed(list(TESTS)) for ep in range(args.episodes)]
     t0 = time.time()
     rows = []
-    with Pool(args.workers, initializer=_init_worker, initargs=(str(args.model),)) as pool:
+    with Pool(
+        args.workers, initializer=_init_worker, initargs=(str(args.model),)
+    ) as pool:
         for i, row in enumerate(pool.imap_unordered(run_episode, tasks), start=1):
             rows.append(row)
             if i % 50 == 0 or i == len(tasks):
-                print(f"  {i}/{len(tasks)} episodes, {time.time() - t0:.0f} s", flush=True)
+                print(
+                    f"  {i}/{len(tasks)} episodes, {time.time() - t0:.0f} s", flush=True
+                )
     rows.sort(key=lambda r: (list(TESTS).index(r["mode"]), r["episode"]))
 
     with open(run_dir / "episodes.csv", "w", newline="") as f:
@@ -310,17 +414,29 @@ def main() -> None:
         w.writerows(rows)
 
     summary = summarize(rows)
-    info = dict(name=name, model=str(args.model), date=datetime.now().isoformat(timespec="seconds"),
-                git_commit=git_commit(), episodes_per_mode=args.episodes, seed_offset=SEED_OFFSET,
-                tests=TESTS, scene=scene_info(), model_info=model_info(args.model),
-                duration_s=round(time.time() - t0))
-    (run_dir / "summary.json").write_text(json.dumps(dict(info=info, results=summary), indent=2))
+    info = dict(
+        name=name,
+        model=str(args.model),
+        date=datetime.now().isoformat(timespec="seconds"),
+        git_commit=git_commit(),
+        episodes_per_mode=args.episodes,
+        seed_offset=SEED_OFFSET,
+        tests=TESTS,
+        scene=scene_info(),
+        model_info=model_info(args.model),
+        duration_s=round(time.time() - t0),
+    )
+    (run_dir / "summary.json").write_text(
+        json.dumps(dict(info=info, results=summary), indent=2)
+    )
     plot_outcomes(summary, name, run_dir / "outcomes.png")
     plot_paths(rows, name, run_dir / "trajectories.png")
 
     for m, r in summary.items():
-        print(f"{m:7s} goal {r['goal_rate']:.0%}  collision {r['collision_rate']:.0%}  "
-              f"timeout {r['timeout_rate']:.0%}  | goal hidden: {r['goal_rate_hidden']:.0%} of {r['n_hidden']}")
+        print(
+            f"{m:7s} goal {r['goal_rate']:.0%}  collision {r['collision_rate']:.0%}  "
+            f"timeout {r['timeout_rate']:.0%}  | goal hidden: {r['goal_rate_hidden']:.0%} of {r['n_hidden']}"
+        )
     print(f"results -> {run_dir}")
     compare_all(args.out)
 
