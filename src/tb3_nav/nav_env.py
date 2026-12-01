@@ -38,7 +38,7 @@ PROGRESS_SCALE = 10
 TIME_PENALTY = -0.01
 GOAL_REWARD = 30
 COLLISION_PENALTY = -50
-STALL_STEPS_NORM = 200
+# STALL_STEPS_NORM = 200
 DIST_NORM = 7.07  # [m] distance normalisation, fixed so models transfer between scenes (= old 10x0.5 diagonal)
 # N_EXTRA_INPUTS = 7  # inputs after the LiDAR rays: v, omega, distance, sin, cos, gap_from_best, stall
 # VISIT_NORM = 3      # visits of a cell at which its visit-map input reaches 1 (1 visit -> 0.33)
@@ -63,8 +63,8 @@ class NavEnv(gym.Env):
     """Robot has to reach the goal without hitting walls.
 
     Action:      [v, omega] in [-1, 1], scaled to the robot's max speed / max turn rate.
-    Observation: [lidar scans, v, omega, dist_to_goal, sin(angle_to_goal), cos(angle_to_goal), gap_from_best, steps_since_record,
-                  visit map (only with visit_map > 0)]
+    Observation: [lidar scans, v, omega, dist_to_goal, sin(angle_to_goal), cos(angle_to_goal),
+                  ]
     """
 
     metadata = {"render_modes": []}
@@ -122,11 +122,9 @@ class NavEnv(gym.Env):
 
         # Observation size and bounds to match what _get_obs returns
         obs_size = (
-            n_rays + 3 + 2 + 1 + 1
-        )  # n_rays + distance from goal + sin(a) + cos(a) + robot velocity
-        # + robot angle velocity + gap from the best distance
-        # + how long no progrss
-        # obs_size += visit_map * visit_map   # visit map window, appended at the END (old inputs keep their index)
+            n_rays + 3 + 2
+        )  #  LiDAR + v, omega + distance, sin, cos of the angle to the goal
+
         self.observation_space = spaces.Box(
             low=-1.0, high=1.0, shape=(obs_size,), dtype=np.float32
         )
@@ -135,14 +133,14 @@ class NavEnv(gym.Env):
         self.layout = None
         self.goal_xy = np.zeros(2)
         self.steps = 0
-        self.prev_goal_dist = 0.0
+        # self.prev_goal_dist = 0.0
         self.last_scan = np.zeros(n_rays)
         self.outcome = None
         self.min_obstacle_dist = (
             MAX_RANGE  # distance to the closest obstacle, updated in step()
         )
         self.collided = False
-        self.steps_since_record = 0
+        # self.steps_since_record = 0
         # # memory: how many times the robot entered each grid cell [row, col] in this episode
         # self.visits = np.zeros((self.placer.grid_size, self.placer.grid_size), dtype=np.int32)
         # self.robot_cell = None
@@ -175,10 +173,10 @@ class NavEnv(gym.Env):
 
         self.goal_xy = self.data.mocap_pos[self.placer.goal_mocap][:2].copy()
         self.steps = 0
-        self.prev_goal_dist = self._goal_dist()
+        # self.prev_goal_dist = self._goal_dist()
         self.outcome = None
         self.min_obstacle_dist = MAX_RANGE
-        self.steps_since_record = 0
+        # self.steps_since_record = 0
         # map info used ONLY in the reward, the policy never sees it
         self.goal_bfs = bfs_distances(self.layout.grid, self.layout.goal)
         self.best_path_dist = self._path_dist()
@@ -257,12 +255,12 @@ class NavEnv(gym.Env):
         # normalized_distance = distance / self.max_goal_dist
         normalized_distance = min(distance / self.max_goal_dist, 1.0)
 
-        gap_from_best = (
-            max(0.0, distance - self.prev_goal_dist) / self.max_goal_dist
-        )  # memory -- how much further form the  goal than the best distance so far
-        stall = min(
-            self.steps_since_record / STALL_STEPS_NORM, 1.0
-        )  # 0 = progress just now, 1 = stuck >= 10 s
+        # gap_from_best = (
+        #     max(0.0, distance - self.prev_goal_dist) / self.max_goal_dist
+        # )  # memory -- how much further form the  goal than the best distance so far
+        # stall = min(
+        #     self.steps_since_record / STALL_STEPS_NORM, 1.0
+        # )  # 0 = progress just now, 1 = stuck >= 10 s
 
         w_left_omega = self.data.joint(self.robot_wheel_ids[0]).qvel[0]
         w_right_omega = self.data.joint(self.robot_wheel_ids[1]).qvel[0]
@@ -278,7 +276,7 @@ class NavEnv(gym.Env):
             [
                 lidar_scan,
                 [v, omega],
-                [normalized_distance, sin, cos, gap_from_best, stall],
+                [normalized_distance, sin, cos],
                 # self._visit_window(),
             ]
         ).astype(np.float32)
@@ -307,15 +305,15 @@ class NavEnv(gym.Env):
 
     def _compute_reward(self) -> float:
         """Reward for the last step."""
-        dist = self._goal_dist()
-        progress = max(0.0, self.prev_goal_dist - dist)
-        # memory for the observation: how long since the last new record
-        if progress > 0:
-            self.steps_since_record = 0
-        else:
-            self.steps_since_record += 1
+        # dist = self._goal_dist()
+        # progress = max(0.0, self.prev_goal_dist - dist)
+        # # memory for the observation: how long since the last new record
+        # if progress > 0:
+        #     self.steps_since_record = 0
+        # else:
+        #     self.steps_since_record += 1
 
-        self.prev_goal_dist = min(self.prev_goal_dist, dist)
+        # self.prev_goal_dist = min(self.prev_goal_dist, dist)
         path_dist = self._path_dist()
         path_progress = max(0.0, self.best_path_dist - path_dist)
         self.best_path_dist = min(self.best_path_dist, path_dist)

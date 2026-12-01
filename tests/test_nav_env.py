@@ -37,7 +37,7 @@ def test_reaching_goal_gives_bonus_and_ends_episode():
     env.data.qpos[q : q + 2] = env.goal_xy  # teleport the robot onto the goal
     env.data.qvel[:] = 0
     mujoco.mj_forward(env.model, env.data)
-    env.prev_goal_dist = env._goal_dist()
+    # env.prev_goal_dist = env._goal_dist()
 
     _, reward, terminated, truncated, info = env.step(np.zeros(2, dtype=np.float32))
     assert terminated and not truncated
@@ -58,7 +58,7 @@ def test_touching_a_block_is_a_collision():
     env.data.qpos[q + 3 : q + 7] = [1, 0, 0, 0]  # facing +x, towards the block
     env.data.qvel[:] = 0
     mujoco.mj_forward(env.model, env.data)
-    env.prev_goal_dist = env._goal_dist()  # the teleport itself is not progress
+    # env.prev_goal_dist = env._goal_dist()  # the teleport itself is not progress
 
     _, reward, terminated, _, info = env.step(np.zeros(2, dtype=np.float32))
     assert terminated
@@ -87,7 +87,7 @@ def test_close_to_a_block_is_penalized_but_not_a_collision():
     env.data.qpos[q + 3 : q + 7] = [1, 0, 0, 0]
     env.data.qvel[:] = 0
     mujoco.mj_forward(env.model, env.data)
-    env.prev_goal_dist = env._goal_dist()
+    # env.prev_goal_dist = env._goal_dist()
     env.best_path_dist = env._path_dist()  # the teleport is not progress
 
     _, reward, terminated, _, info = env.step(np.zeros(2, dtype=np.float32))
@@ -97,28 +97,10 @@ def test_close_to_a_block_is_penalized_but_not_a_collision():
     assert reward < TIME_PENALTY  # worse than just standing far from walls
 
 
-def test_observation_has_gap_from_best_distance():
-    env = NavEnv()
-    obs, _ = env.reset(seed=0)
-    assert obs[-2] == 0.0  # at the start the robot is at its record
-
-    env.prev_goal_dist = (
-        env._goal_dist() - 0.5
-    )  # pretend the robot was once 0.5 m closer
-    obs = env._get_obs()
-    assert obs[-2] == pytest.approx(0.5 / env.max_goal_dist)
-
-
-def test_observation_has_steps_since_record():
-    env = NavEnv()
-    obs, _ = env.reset(seed=0)
-    assert obs[-1] == 0.0  # fresh episode: no stalling yet
-
-    env.steps_since_record = 100  # half of STALL_STEPS_NORM
-    assert env._get_obs()[-1] == pytest.approx(0.5)
-
-    env.steps_since_record = 5000  # far beyond the norm -> capped at 1
-    assert env._get_obs()[-1] == pytest.approx(1.0)
+def test_observation_has_41_inputs():
+    assert NavEnv().observation_space.shape == (
+        41,
+    )  # 36 LiDAR + v, omega + distance, sin, cos
 
 
 # ------------------------------- visit map (memory) -------------------------------------
