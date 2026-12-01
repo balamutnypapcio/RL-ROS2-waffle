@@ -30,7 +30,6 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONUNBUFFER
 # name | extra tb3-train arguments | description
 VARIANTS=(
   "control||no change (reference)"
-  "control_s1||no change, other seed (seed noise)"
   "progress3|--reward progress=3|progress 10 -> 3"
   "progress30|--reward progress=30|progress 10 -> 30"
   "goal10| --reward goal=10|goal bonus 30 -> 10"
@@ -71,12 +70,12 @@ run_name() { if [ "$2" = 0 ]; then echo "${PREFIX}_$1"; else echo "${PREFIX}_$1_
 
 run_variant() {
   local name=$1 seed=$2 extra="" run
-  run =$(run_name "$name" "$seed")
+  run=$(run_name "$name" "$seed")
   for v in "${VARIANTS[@]}"; do [ "${v%%|*}" = "$name" ] && IFS='|' read -r _ extra _ <<< "$v"; done
   echo "=== $run: start $(date +%T) (seed $seed $extra), log: runs/_logs/$run.log"
   # nice: shared machine, other users' jobs go first
   # shellcheck disable=SC2086
-  if nice -n 10 $PY -m tb3_nav.train_ppo "${COMMON[@]}" --run-name "$run"--seed "$seed"  $extra > "runs/_logs/$run.log" 2>&1 &&
+  if nice -n 10 $PY -m tb3_nav.train_ppo "${COMMON[@]}" --run-name "$run" --seed "$seed"  $extra > "runs/_logs/$run.log" 2>&1 &&
      nice -n 10 $PY -m tb3_nav.benchmark "runs/$run/final_model.zip" --name "$run" --workers "$N_ENVS" >> "runs/_logs/$run.log" 2>&1; then
     echo "=== $run: done $(date +%T)"
   else
