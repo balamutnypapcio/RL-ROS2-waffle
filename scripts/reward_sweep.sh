@@ -29,18 +29,18 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONUNBUFFER
 
 # name | extra tb3-train arguments | description
 VARIANTS=(
-  "control|--seed 0|no change (reference)"
-  "control_s1|--seed 1|no change, other seed (seed noise)"
-  "progress3|--seed 0 --reward progress=3|progress 10 -> 3"
-  "progress30|--seed 0 --reward progress=30|progress 10 -> 30"
-  "goal10|--seed 0 --reward goal=10|goal bonus 30 -> 10"
-  "goal100|--seed 0 --reward goal=100|goal bonus 30 -> 100"
-  "coll15|--seed 0 --reward collision=-15|collision -50 -> -15"
-  "coll150|--seed 0 --reward collision=-150|collision -50 -> -150"
-  "time0|--seed 0 --reward time=0|time penalty -0.01 -> 0 (off)"
-  "time0.03|--seed 0 --reward time=-0.03|time penalty -0.01 -> -0.03"
-  "prox0|--seed 0 --reward proximity=0|proximity penalty -0.1 -> 0 (off)"
-  "prox0.3|--seed 0 --reward proximity=-0.3|proximity penalty -0.1 -> -0.3"
+  "control||no change (reference)"
+  "control_s1||no change, other seed (seed noise)"
+  "progress3|--reward progress=3|progress 10 -> 3"
+  "progress30|--reward progress=30|progress 10 -> 30"
+  "goal10| --reward goal=10|goal bonus 30 -> 10"
+  "goal100|--reward goal=100|goal bonus 30 -> 100"
+  "coll15|--reward collision=-15|collision -50 -> -15"
+  "coll150|--reward collision=-150|collision -50 -> -150"
+  "time0|--reward time=0|time penalty -0.01 -> 0 (off)"
+  "time0.03|--reward time=-0.03|time penalty -0.01 -> -0.03"
+  "prox0|--reward proximity=0|proximity penalty -0.1 -> 0 (off)"
+  "prox0.3|--reward proximity=-0.3|proximity penalty -0.1 -> -0.3"
 )
 
 list_variants() {
@@ -67,24 +67,29 @@ done
 PY=.venv/bin/python
 mkdir -p runs/_logs
 
+run_name() { if [ "$2" = 0 ]; then echo "${PREFIX}_$1"; else echo "${PREFIX}_$1_s$2"; fi; }
+
 run_variant() {
-  local name=$1 extra="" run="${PREFIX}_$1"
+  local name=$1 seed=$2 extra="" run
+  run =$(run_name "$name" "$seed")
   for v in "${VARIANTS[@]}"; do [ "${v%%|*}" = "$name" ] && IFS='|' read -r _ extra _ <<< "$v"; done
-  echo "=== $run: start $(date +%T) ($extra), log: runs/_logs/$run.log"
+  echo "=== $run: start $(date +%T) (seed $seed $extra), log: runs/_logs/$run.log"
   # nice: shared machine, other users' jobs go first
   # shellcheck disable=SC2086
-  if nice -n 10 $PY -m tb3_nav.train_ppo "${COMMON[@]}" --run-name "$run" $extra > "runs/_logs/$run.log" 2>&1 &&
+  if nice -n 10 $PY -m tb3_nav.train_ppo "${COMMON[@]}" --run-name "$run"--seed "$seed"  $extra > "runs/_logs/$run.log" 2>&1 &&
      nice -n 10 $PY -m tb3_nav.benchmark "runs/$run/final_model.zip" --name "$run" --workers "$N_ENVS" >> "runs/_logs/$run.log" 2>&1; then
     echo "=== $run: done $(date +%T)"
   else
     echo "!!! $run: failed, see runs/_logs/$run.log"
   fi
 }
-
-for name in "${selected[@]}"; do
-  if [ -f "tests/benchmark/${PREFIX}_$name/summary.json" ]; then echo "=== ${PREFIX}_$name: already done, skipped"; continue; fi
-  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done   # at most JOBS variants at once
-  run_variant "$name" &
+for seed in "${SEEDS[@]}"; do            # all variants with seed 0 first, then seed 1, ...
+  for name in "${selected[@]}"; do
+    run=$(run_name "$name" "$seed")
+    if [ -f "tests/benchmark/$run/summary.json" ]; then echo "=== $run: already done, skipped"; continue; fi
+    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done   # at most JOBS variants at once
+    run_variant "$name" "$seed" &
+  done
 done
 wait
 $PY -m tb3_nav.benchmark --compare-only > /dev/null   # benchmarks finishing together may race on comparison.csv
