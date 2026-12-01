@@ -38,6 +38,16 @@ PROGRESS_SCALE = 10
 TIME_PENALTY = -0.01
 GOAL_REWARD = 30
 COLLISION_PENALTY = -50
+# Default reward weights; a run can change any of them: NavEnv(reward={"goal": 100}) / tb3-train --reward goal=100
+REWARD = dict(
+    progress=PROGRESS_SCALE,
+    time=TIME_PENALTY,
+    goal=GOAL_REWARD,
+    collision=COLLISION_PENALTY,
+    proximity=PROXIMITY_PENALTY,
+)
+
+
 # STALL_STEPS_NORM = 200
 DIST_NORM = 7.07  # [m] distance normalisation, fixed so models transfer between scenes (= old 10x0.5 diagonal)
 # N_EXTRA_INPUTS = 7  # inputs after the LiDAR rays: v, omega, distance, sin, cos, gap_from_best, stall
@@ -78,8 +88,16 @@ class NavEnv(gym.Env):
         max_steps: int = MAX_EPISODE_STEPS,
         n_rays: int = 36,
         fov_deg: float = 360.0,
+        reward: dict | None = None,
     ):
         super().__init__()
+        unknown = set(reward or {}) - set(REWARD)
+        if unknown:  # a typo like "gol" must stop the run, not silently use the default
+            raise ValueError(
+                f"unknown reward weights {unknown}, allowed: {list(REWARD)}"
+            )
+        self.reward = {**REWARD, **(reward or {})}
+
         # if visit_map < 0 or (visit_map > 0 and visit_map % 2 == 0):
         #     raise ValueError("visit_map must be 0 (off) or an odd window side (3, 5, 7, ...)")
         # self.visit_map = visit_map
@@ -317,13 +335,12 @@ class NavEnv(gym.Env):
         path_dist = self._path_dist()
         path_progress = max(0.0, self.best_path_dist - path_dist)
         self.best_path_dist = min(self.best_path_dist, path_dist)
-        reward = (
-            PROGRESS_SCALE * path_progress + TIME_PENALTY + self._proximity_penalty()
-        )
+        w = self.reward
+        reward = w["progress"] * path_progress + w["time"] + self._proximity_penalty()
         if self._goal_reached():
-            reward += GOAL_REWARD
+            reward += w["goal"]
         elif self._collided():
-            reward += COLLISION_PENALTY
+            reward += w["collision"]
         return reward
 
     def _proximity_penalty(self) -> float:
@@ -333,7 +350,7 @@ class NavEnv(gym.Env):
             SAFE_DIST - MIN_DIST
         )  # 0 at SAFE_DIST, 1 at MIN_DIST
         closeness = float(np.clip(closeness, 0.0, 1.0))
-        return PROXIMITY_PENALTY * closeness
+        return self.reward["proximity"] * closeness
 
     def _is_terminated(self) -> bool:
         """True when the episode ends by itself: goal reached or collision."""

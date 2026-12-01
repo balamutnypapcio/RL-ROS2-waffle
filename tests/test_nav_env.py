@@ -103,6 +103,21 @@ def test_observation_has_41_inputs():
     )  # 36 LiDAR + v, omega + distance, sin, cos
 
 
+def test_reward_weights_can_be_changed():
+    rewards = []
+    for weights in (None, {"time": -1.0}):
+        env = NavEnv(reward=weights)
+        env.reset(seed=1)
+        rewards.append(env.step(np.zeros(2, dtype=np.float32))[1])
+    # same map and physics, only the time weight differs
+    assert rewards[1] - rewards[0] == pytest.approx(-1.0 - TIME_PENALTY)
+
+
+def test_unknown_reward_weight_is_an_error():
+    with pytest.raises(ValueError):
+        NavEnv(reward={"gol": 100})
+
+
 # ------------------------------- visit map (memory) -------------------------------------
 # from tb3_nav.nav_env import VISIT_NORM, visit_map_size
 #

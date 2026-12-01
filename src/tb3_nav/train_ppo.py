@@ -35,7 +35,7 @@ from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
 # from tb3_nav.expand_model import expand_model
 from tb3_nav.make_scene import ROOT
-from tb3_nav.nav_env import NavEnv
+from tb3_nav.nav_env import NavEnv, REWARD
 from tb3_nav.plot_run import plot_run
 
 RUNS_DIR = ROOT / "runs"
@@ -173,10 +173,13 @@ def parse_args() -> argparse.Namespace:
         help="train the whole run on this one curriculum stage (index into STAGES, -1 = last), "
         "no stage changes; useful for short fine-tuning runs",
     )
-    # parser.add_argument("--visit-map", type=int, default=None,
-    #                     help="memory: visit-map window side (odd, e.g. 5; 0 = off). Default: off for a new model, "
-    #                          "the same as --init-model when continuing. A model without visit map given with "
-    #                          "--init-model is expanded first (new inputs with weight 0, see expand_model.py)")
+    parser.add_argument(
+        "--reward",
+        nargs="*",
+        default=[],
+        metavar="NAME=VALUE",
+        help=f"change reward weights, e.g. --reward goal=100 time=0 (names: {', '.join(REWARD)})",
+    )
     # PPO hyperparameters: override PPO_KWARGS (new model) or the values stored in --init-model
     ppo = parser.add_argument_group(
         "PPO hyperparameters (default: PPO_KWARGS, or the values in --init-model)"
@@ -184,6 +187,19 @@ def parse_args() -> argparse.Namespace:
     for name, typ in PPO_OVERRIDES.items():
         ppo.add_argument("--" + name.replace("_", "-"), type=typ, default=None)
     return parser.parse_args()
+
+
+def parse_reward(items: list[str]) -> dict:
+    """['goal=100', 'time=0'] -> {'goal': 100.0, 'time': 0.0}; a bad name stops the run before it starts."""
+    out = {}
+    for item in items:
+        name, _, value = item.partition("=")
+        if name not in REWARD or not value:
+            raise SystemExit(
+                f"bad --reward {item!r}, use NAME=VALUE with NAME in {list(REWARD)}"
+            )
+        out[name] = float(value)
+    return out
 
 
 class CurriculumCallback(BaseCallback):
@@ -283,6 +299,10 @@ def main() -> None:
     overrides = {
         k: getattr(args, k) for k in PPO_OVERRIDES if getattr(args, k) is not None
     }
+    reward = parse_reward(args.reward)
+    init_model = args.init_model
+
+    print(f"Reward: { ({**REWARD, **reward}) }  (changed: {reward or 'nothing'})")
 
     # # Visit map (memory): the env must give the model exactly the inputs it was built for
     # init_model, visit_map = args.init_model, args.visit_map or 0
@@ -306,14 +326,17 @@ def main() -> None:
         NavEnv,
         n_envs=args.n_envs,
         seed=args.seed,
-        env_kwargs={**stages[0]},
+        env_kwargs={**stages[0], "reward": reward},
         vec_env_cls=vec_env_cls,
     )
 
     # Separate env for evaluation on the target task,
     # different seed so it sees other maps than training
     eval_env = make_vec_env(
-        NavEnv, n_envs=1, seed=args.seed + 1000, env_kwargs={**STAGES[-1]}
+        NavEnv,
+        n_envs=1,
+        seed=args.seed + 1000,
+        env_kwargs={**STAGES[-1], "reward": reward},
     )
 
     # Callbacks count calls of env.step() on the VecEnv, one call = n_envs env steps,
@@ -369,6 +392,8 @@ def main() -> None:
         ppo=effective_ppo(model),
         ppo_overrides=overrides,
         start_timesteps=model.num_timesteps,
+        reward={**REWARD, **reward},
+        reward_overrides=reward,
     )
     (run_dir / "config.json").write_text(json.dumps(config, indent=2, default=str))
     print(f"PPO: {config['ppo']}  (changed: {overrides or 'nothing'})")
