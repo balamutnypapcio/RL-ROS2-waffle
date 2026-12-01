@@ -19,6 +19,7 @@ STEPS=2000000
 STARTS=(0 150000 300000 700000 1200000)   # short curriculum, one start per stage in STAGES
 JOBS=${JOBS:-4}
 N_ENVS=${N_ENVS:-4}
+SEEDS=(${SEEDS:-0})
 COMMON=(--timesteps "$STEPS" --n-envs "$N_ENVS" --stage-starts "${STARTS[@]}"
         --save-freq 500000 --eval-freq 500000 --eval-episodes 10)
 
