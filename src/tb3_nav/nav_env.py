@@ -68,7 +68,25 @@ PATH_MOVES = [
 ]
 
 DIST_NORM = 7.07  # [m] distance normalisation, fixed so models transfer between scenes (= old 10x0.5 diagonal)
-N_GOAL_INPUTS = 5  # inputs after the LiDAR rays: v, omega, distance, sin, cos (then stall, the last input)
+N_GOAL_INPUTS = 5  # inputs after the LiDAR rays: v, omega, distance, sin, cos (then stall, then the visit map)
+VISIT_NORM = 3  # visits of a cell at which its visit-map input reaches 1 (1 visit -> 0.33)
+
+
+def visit_map_size(n_inputs: int, n_rays: int = 36) -> int:
+    """Side of the visit-map window of a model with n_inputs observation inputs (0 = no visit map).
+
+    Used by the benchmark / player / training to build the env that fits a saved model.
+    Models without a visit map (41 or 42 inputs) give 0.
+    """
+    extra = n_inputs - (n_rays + N_GOAL_INPUTS + 1)
+    if extra <= 0:
+        return 0
+    side = int(round(extra**0.5))
+    if side * side != extra or side < 3 or side % 2 == 0:
+        raise ValueError(
+            f"{n_inputs} inputs don't fit {n_rays} rays + {N_GOAL_INPUTS + 1} + an odd square visit map"
+        )
+    return side
 
 
 def worst_stall_cost(weights: dict) -> float:
@@ -88,11 +106,14 @@ class NavEnv(gym.Env):
     """Robot has to reach the goal without hitting walls.
 
     Action:      [v, omega] in [-1, 1], scaled to the robot's max speed / max turn rate.
-    Observation: n_rays + 6 values in [-1, 1] (42 with the default 36 rays):
+    Observation: n_rays + 6 (+ visit_map^2) values in [-1, 1] (42 with the default 36 rays, 67 with visit_map=5):
                  [LiDAR ranges / max range (n_rays), v, omega (from the wheels, normalised),
                   distance to the goal / DIST_NORM (clipped to 1), sin, cos of the goal angle in the robot frame,
-                  stall = steps since the last path record / STALL_LIMIT (clipped to 1)]
-                 stall is the last input, so models trained without it (41 inputs) can use obs[:41].
+                  stall = steps since the last path record / STALL_LIMIT (clipped to 1),
+                  visit map (only with visit_map > 0): visits / VISIT_NORM (clipped to 1) of the
+                  visit_map x visit_map cells around the robot, turned with the robot (row 0 = farthest
+                  ahead, column 0 = farthest left), 0 outside the arena]
+                 New inputs are appended at the end, so models without them can use obs[:n_inputs].
     Episode end: goal, collision, stall (STALL_LIMIT steps without a path record, only with
                  stall_terminate=True) or the step limit (truncation, outcome "timeout").
     """
@@ -110,8 +131,12 @@ class NavEnv(gym.Env):
         fov_deg: float = 360.0,
         reward: dict | None = None,
         stall_terminate: bool = True,
+        visit_map: int = 0,
     ):
         super().__init__()
+        if visit_map < 0 or (visit_map > 0 and (visit_map % 2 == 0 or visit_map < 3)):
+            raise ValueError("visit_map must be 0 (off) or an odd window side (3, 5, 7, ...)")
+        self.visit_map = visit_map
         unknown = set(reward or {}) - set(REWARD)
         if unknown:  # a typo like "gol" must stop the run, not silently use the default
             raise ValueError(
@@ -165,7 +190,8 @@ class NavEnv(gym.Env):
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(2,), dtype=np.float32)
 
         # Observation size and bounds to match what _get_obs returns
-        obs_size = n_rays + N_GOAL_INPUTS + 1  # LiDAR + v, omega, distance, sin, cos + stall
+        # LiDAR + v, omega, distance, sin, cos + stall + visit map window
+        obs_size = n_rays + N_GOAL_INPUTS + 1 + visit_map * visit_map
         self.observation_space = spaces.Box(
             low=-1.0, high=1.0, shape=(obs_size,), dtype=np.float32
         )
@@ -184,6 +210,15 @@ class NavEnv(gym.Env):
         self.best_path_dist = 0.0  # best path distance of the episode (stall counter)
         self.steps_since_record = 0
         self.path_progress = 0.0  # change of the path distance in the last step [m], > 0 = closer
+        # memory: how many times the robot entered each grid cell [row, col] in this episode
+        self.visits = np.zeros((self.placer.grid_size, self.placer.grid_size), dtype=np.int32)
+        self.robot_cell = None
+        # window offsets in the robot frame [m]: row 0 = farthest ahead, column 0 = farthest left
+        half = visit_map // 2
+        ahead, left = np.meshgrid(
+            np.arange(half, -half - 1, -1), np.arange(half, -half - 1, -1), indexing="ij"
+        )
+        self.visit_offsets = np.stack([ahead.ravel(), left.ravel()], axis=1) * self.placer.cell_size
 
     # -------------------------- Gymnasium API -------------------------------------------
 
@@ -218,6 +253,9 @@ class NavEnv(gym.Env):
         self.best_path_dist = self.prev_path_dist
         self.steps_since_record = 0
         self.path_progress = 0.0
+        self.visits[:] = 0
+        self.robot_cell = None
+        self._update_visits()  # the start cell counts as the first visit
 
         return self._get_obs(), self._get_info()
 
@@ -229,6 +267,7 @@ class NavEnv(gym.Env):
             if self._touching_obstacle():
                 self.collided = True
         self.steps += 1
+        self._update_visits()
 
         self._update_path_state()  # before _get_obs: the stall input uses the new counter
         obs = self._get_obs()
@@ -312,9 +351,44 @@ class NavEnv(gym.Env):
                 lidar_scan,
                 [v, omega],
                 [normalized_distance, sin, cos],
-                [stall],  # keep it last: older 41-input models use obs[:41]
+                [stall],  # after the 41 older inputs: 41-input models use obs[:41]
+                self._visit_window(),  # empty without a visit map
             ]
         ).astype(np.float32)
+
+    def _cell_of(self, xy: np.ndarray) -> tuple[int, int] | None:
+        """Grid cell (row, col) of a world point, None outside the arena (same indexing as layout.grid)."""
+        cs, n = self.placer.cell_size, self.placer.grid_size
+        half = n * cs / 2
+        col, row = int((xy[0] + half) // cs), int((xy[1] + half) // cs)
+        if 0 <= row < n and 0 <= col < n:
+            return row, col
+        return None
+
+    def _update_visits(self) -> None:
+        """Count a visit when the robot enters a new cell (staying in a cell is not a new visit)."""
+        cell = self._cell_of(self._robot_pose()[0])
+        if cell is not None and cell != self.robot_cell:
+            self.visits[cell] += 1
+            self.robot_cell = cell
+
+    def _visit_window(self) -> np.ndarray:
+        """visit_map x visit_map visit counts around the robot, turned with the robot, in [0, 1] (flattened)."""
+        if self.visit_map == 0:
+            return np.zeros(0)
+        xy, yaw = self._robot_pose()
+        c, s = np.cos(yaw), np.sin(yaw)
+        ahead, left = self.visit_offsets[:, 0], self.visit_offsets[:, 1]
+        x = xy[0] + c * ahead - s * left  # robot frame -> world
+        y = xy[1] + s * ahead + c * left
+        cs, n = self.placer.cell_size, self.placer.grid_size
+        half = n * cs / 2
+        col = np.floor((x + half) / cs).astype(int)
+        row = np.floor((y + half) / cs).astype(int)
+        inside = (row >= 0) & (row < n) & (col >= 0) & (col < n)
+        window = np.zeros(len(x))
+        window[inside] = np.minimum(self.visits[row[inside], col[inside]] / VISIT_NORM, 1.0)
+        return window
 
     def _update_path_state(self) -> None:
         """Path progress of the last step and the stall counter (steps since the last path record)."""

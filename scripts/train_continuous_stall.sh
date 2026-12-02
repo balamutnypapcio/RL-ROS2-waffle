@@ -5,6 +5,10 @@
 #   bash scripts/train_continuous_stall.sh                 train cs_s0 (200 min) + benchmark
 #   MEASURE=1 bash scripts/train_continuous_stall.sh       only measure steps/s (2 PPO updates, ~5 min)
 #   SEED=1 EST_STEPS=6000000 bash scripts/train_continuous_stall.sh
+#   RUN=cs_vm5_s0 VISIT_MAP=5 TIMESTEPS=3500000 ...    with a 5x5 visit map, stop at 3.5M steps
+#
+# VISIT_MAP: memory input, visit-map window side (odd, 0 = off). TIMESTEPS: step limit
+# (default 1.5 x EST_STEPS, so the time limit ends the run); EST_STEPS sets the stage starts.
 #
 #   overnight: tmux new -s cs 'bash scripts/train_continuous_stall.sh'
 #          or: nohup bash scripts/train_continuous_stall.sh > /dev/null 2>&1 &
@@ -47,6 +51,8 @@ TRAIN_MINUTES=${TRAIN_MINUTES:-200}
 TOTAL_MINUTES=${TOTAL_MINUTES:-240}
 BENCH_MIN_MINUTES=${BENCH_MIN_MINUTES:-8}   # start the 2M benchmark only with this much time left
 EST_STEPS=${EST_STEPS:-5000000}
+TIMESTEPS=${TIMESTEPS:-$((EST_STEPS * 3 / 2))}
+VISIT_MAP=${VISIT_MAP:-0}
 N_STEPS=2048                         # PPO_KWARGS in train_ppo.py, passed explicitly for the check below
 BATCH=256
 COMPARE_AT=2000000                   # checkpoint for the comparison with rw_control / rw_control_s1
@@ -67,7 +73,7 @@ if [ "${MEASURE:-0}" = 1 ]; then
   name=_measure_$(date +%Y%m%d_%H%M%S)
   steps=$((2 * N_STEPS * N_ENVS))
   echo "Measuring $steps steps with $N_ENVS envs -> runs/_logs/$name.log"
-  nice -n 10 $PY -m tb3_nav.train_ppo --timesteps "$steps" --n-envs "$N_ENVS" --run-name "$name" \
+  nice -n 10 $PY -m tb3_nav.train_ppo --timesteps "$steps" --n-envs "$N_ENVS" --run-name "$name" --visit-map "$VISIT_MAP" \
       --n-steps "$N_STEPS" --batch-size "$BATCH" --save-freq 1000000000 --eval-freq 1000000000 \
       > "runs/_logs/$name.log" 2>&1 || die "measurement failed, see runs/_logs/$name.log"
   # SB3 prints fps (steps / time since start) after each rollout, BEFORE that rollout's update:
@@ -92,7 +98,6 @@ t0=$(date +%s)
 deadline=$((t0 + TOTAL_MINUTES * 60))
 left() { echo $((deadline - $(date +%s))); }
 
-TIMESTEPS=$((EST_STEPS * 3 / 2))
 STARTS=(0 $((EST_STEPS * 75 / 1000)) $((EST_STEPS * 150 / 1000)) $((EST_STEPS * 350 / 1000)) $((EST_STEPS * 600 / 1000)))
 # checkpoint every ~1M steps, landing on the first multiple of N_ENVS at or after 1M / 2M
 # (CheckpointCallback counts vec-env steps of N_ENVS env steps)
@@ -101,12 +106,12 @@ CKPT_2M=runs/$RUN/checkpoints/ppo_$((2 * SAVE_FREQ))_steps.zip
 BENCH_WORKERS=$((MAX_CORES - 1))
 
 say "=== $RUN: start $(date '+%F %T') on $(hostname), log: $LOG"
-say "    $N_ENVS envs, max $TRAIN_MINUTES min, timesteps <= $TIMESTEPS, stage starts (min) ${STARTS[*]},"
+say "    $N_ENVS envs, visit map ${VISIT_MAP}, max $TRAIN_MINUTES min, timesteps <= $TIMESTEPS, stage starts (min) ${STARTS[*]},"
 say "    checkpoints every $SAVE_FREQ steps, benchmarks with $BENCH_WORKERS workers, all done by $(date -d @$deadline '+%T')"
 
 # nice: shared machine, other users' jobs go first
 if ! nice -n 10 $PY -m tb3_nav.train_ppo --run-name "$RUN" --seed "$SEED" \
-    --timesteps "$TIMESTEPS" --max-minutes "$TRAIN_MINUTES" --n-envs "$N_ENVS" \
+    --timesteps "$TIMESTEPS" --max-minutes "$TRAIN_MINUTES" --n-envs "$N_ENVS" --visit-map "$VISIT_MAP" \
     --n-steps "$N_STEPS" --batch-size "$BATCH" --stage-starts "${STARTS[@]}" \
     --save-freq "$SAVE_FREQ" --eval-freq 1000000 --eval-episodes 30 >> "$LOG" 2>&1; then
   say "!!! training failed, see $LOG"

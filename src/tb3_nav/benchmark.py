@@ -30,7 +30,7 @@ import numpy as np
 
 from tb3_nav.layout_generator import WALL, bfs_distances
 from tb3_nav.make_scene import ROOT
-from tb3_nav.nav_env import FRAME_SKIP, NavEnv
+from tb3_nav.nav_env import FRAME_SKIP, NavEnv, visit_map_size
 
 BENCH_DIR = ROOT / "tests" / "benchmark"
 SEED_OFFSET = 20_000  # map seeds 20000, 20001, ... (the same maps as all earlier tests)
@@ -112,11 +112,14 @@ def goal_hidden(
 
 def run_episode(task: tuple[str, int]) -> dict:
     mode, episode = task
-    # 41-input models (before the stall input) get the observation without its last value
+    # 41-input models (before the stall input) get the observation without its last value;
+    # models with a visit map get an env with the same window
     n_inputs = _model.observation_space.shape[0]
     if mode not in _envs:
         # no stall end: episodes end only with goal / collision / timeout, as in older benchmarks
-        _envs[mode] = NavEnv(mode=mode, **TESTS[mode], stall_terminate=False)
+        _envs[mode] = NavEnv(
+            mode=mode, **TESTS[mode], stall_terminate=False, visit_map=visit_map_size(n_inputs)
+        )
         if n_inputs > _envs[mode].observation_space.shape[0]:
             raise SystemExit(
                 f"model has {n_inputs} inputs, the env gives {_envs[mode].observation_space.shape[0]}"

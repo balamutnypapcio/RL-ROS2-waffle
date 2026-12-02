@@ -26,7 +26,7 @@ import mujoco.viewer
 from stable_baselines3 import PPO
 
 from tb3_nav.layout_generator import MODES
-from tb3_nav.nav_env import FRAME_SKIP, NavEnv
+from tb3_nav.nav_env import FRAME_SKIP, NavEnv, visit_map_size
 from tb3_nav.show_layout import draw_rays
 from tb3_nav.train_ppo import RUNS_DIR, STAGES
 
@@ -119,10 +119,13 @@ def main() -> None:
     stage = dict(STAGES[args.stage])
     if args.mode is not None:
         stage["mode"] = args.mode
-    env = NavEnv(**stage, stall_terminate=not args.no_stall_end)
-    print(f"Stage {args.stage}: {stage}")
-    # 41-input models (before the stall input) get the observation without its last value
+    # 41-input models (before the stall input) get the observation without its last value;
+    # models with a visit map get an env with the same window
     n_inputs = model.observation_space.shape[0]
+    env = NavEnv(
+        **stage, stall_terminate=not args.no_stall_end, visit_map=visit_map_size(n_inputs)
+    )
+    print(f"Stage {args.stage}: {stage}, visit map: {env.visit_map or 'off'}")
     if n_inputs > env.observation_space.shape[0]:
         raise SystemExit(
             f"Model has {n_inputs} inputs, the env gives {env.observation_space.shape[0]}"

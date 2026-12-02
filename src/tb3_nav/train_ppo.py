@@ -42,7 +42,7 @@ from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
 from tb3_nav.make_scene import ROOT
-from tb3_nav.nav_env import NavEnv, REWARD
+from tb3_nav.nav_env import NavEnv, REWARD, visit_map_size
 from tb3_nav.plot_run import plot_run
 
 RUNS_DIR = ROOT / "runs"
@@ -208,6 +208,13 @@ def parse_args() -> argparse.Namespace:
         default=STAGE_FORCE_FACTOR,
         help="force the next stage when a stage lasts this x its planned length "
         f"(default: {STAGE_FORCE_FACTOR})",
+    )
+    parser.add_argument(
+        "--visit-map",
+        type=int,
+        default=None,
+        help="memory: visit-map window side (odd, e.g. 5; 0 = off). Default: off for a new model, "
+        "the one of --init-model when continuing",
     )
     parser.add_argument(
         "--max-minutes",
@@ -393,7 +400,21 @@ def main() -> None:
     reward = parse_reward(args.reward)
     init_model = args.init_model
 
+    # Visit map (memory): the env must give the model exactly the inputs it was built for
+    visit_map = args.visit_map or 0
+    if init_model:
+        model_visit_map = visit_map_size(
+            PPO.load(init_model, device="cpu").observation_space.shape[0]
+        )
+        if args.visit_map is not None and visit_map != model_visit_map:
+            raise SystemExit(
+                f"{init_model} has visit map {model_visit_map or 'off'}, can't change it to --visit-map {visit_map}"
+            )
+        visit_map = model_visit_map
+    env_kwargs = dict(reward=reward, visit_map=visit_map)
+
     print(f"Reward: { ({**REWARD, **reward}) }  (changed: {reward or 'nothing'})")
+    print(f"Visit map: {f'{visit_map}x{visit_map}' if visit_map else 'off'}")
     curriculum = CurriculumCallback(
         stages,
         starts=stage_starts,
@@ -409,7 +430,7 @@ def main() -> None:
         NavEnv,
         n_envs=args.n_envs,
         seed=args.seed,
-        env_kwargs={**stages[0], "reward": reward},
+        env_kwargs={**stages[0], **env_kwargs},
         vec_env_cls=vec_env_cls,
     )
 
@@ -419,7 +440,7 @@ def main() -> None:
         NavEnv,
         n_envs=1,
         seed=args.seed + 1000,
-        env_kwargs={**STAGES[-1], "reward": reward},
+        env_kwargs={**STAGES[-1], **env_kwargs},
     )
 
     # Callbacks count calls of env.step() on the VecEnv, one call = n_envs env steps,
@@ -484,6 +505,7 @@ def main() -> None:
         start_timesteps=model.num_timesteps,
         reward={**REWARD, **reward},
         reward_overrides=reward,
+        visit_map=visit_map,
     )
     config_path = run_dir / "config.json"
     config_path.write_text(json.dumps(config, indent=2, default=str))

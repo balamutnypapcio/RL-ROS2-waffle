@@ -10,7 +10,9 @@ from tb3_nav.nav_env import (
     STALL_GRACE,
     STALL_LIMIT,
     TIME_PENALTY,
+    VISIT_NORM,
     NavEnv,
+    visit_map_size,
     worst_stall_cost,
 )
 from tb3_nav.train_ppo import STAGES
@@ -246,3 +248,101 @@ def test_reward_weights_can_be_changed():
 def test_unknown_reward_weight_is_an_error():
     with pytest.raises(ValueError):
         NavEnv(reward={"gol": 100})
+
+
+# ------------------------------- visit map (memory) -------------------------------------
+
+
+def _put_robot(env, row, col, yaw):
+    """Teleport the robot to the center of cell (row, col), heading yaw [rad]."""
+    x, y = cell_center(row, col, env.placer.grid_size, env.placer.cell_size)
+    _teleport(env, [x, y], [np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)])
+
+
+def test_visit_map_off_by_default_keeps_the_observation():
+    assert NavEnv().observation_space.shape == (42,)
+    assert NavEnv(visit_map=5).observation_space.shape == (42 + 25,)
+
+
+@pytest.mark.parametrize("side", [-1, 1, 4])
+def test_visit_map_must_be_odd(side):
+    with pytest.raises(ValueError):
+        NavEnv(visit_map=side)
+
+
+def test_check_env_with_visit_map():
+    check_env(NavEnv(**STAGES[-1], visit_map=5))
+
+
+def test_visit_map_size_from_number_of_inputs():
+    assert visit_map_size(42) == 0
+    assert visit_map_size(41) == 0  # models before the stall input
+    assert visit_map_size(67) == 5
+    assert visit_map_size(51) == 3
+    for bad in (43, 50):  # 1x1 window / not a square
+        with pytest.raises(ValueError):
+            visit_map_size(bad)
+
+
+def test_visit_map_keeps_the_first_42_inputs():
+    plain, memory = NavEnv(), NavEnv(visit_map=5)
+    obs_plain, _ = plain.reset(seed=0)
+    obs_memory, _ = memory.reset(seed=0)
+    np.testing.assert_array_equal(obs_plain, obs_memory[:42])
+
+
+def test_start_cell_is_visited_once():
+    env = NavEnv(visit_map=5)
+    obs, _ = env.reset(seed=0)
+    window = obs[-25:].reshape(5, 5)
+    assert window[2, 2] == pytest.approx(1 / VISIT_NORM)  # robot in the middle
+    assert window.sum() == pytest.approx(1 / VISIT_NORM)  # nothing else visited yet
+    assert env.visits.sum() == 1
+
+
+def test_entering_a_cell_counts_once_and_coming_back_counts_again():
+    env = NavEnv(visit_map=5)
+    env.reset(seed=0)
+    env.visits[:] = 0
+    env.robot_cell = None
+    _put_robot(env, 4, 4, 0.0)
+    env._update_visits()
+    env._update_visits()  # still the same cell -> not a new visit
+    assert env.visits[4, 4] == 1
+    _put_robot(env, 4, 5, 0.0)
+    env._update_visits()
+    _put_robot(env, 4, 4, 0.0)
+    env._update_visits()  # back again -> second visit
+    assert env.visits[4, 4] == 2
+    assert env.visits[4, 5] == 1
+
+
+@pytest.mark.parametrize(
+    "yaw, ahead_cell, left_cell",
+    [
+        (0.0, (4, 5), (5, 4)),  # facing +x: ahead = next column, left = next row (+y)
+        (np.pi / 2, (5, 4), (4, 3)),  # facing +y: ahead = next row, left = previous column (-x)
+    ],
+)
+def test_visit_window_turns_with_the_robot(yaw, ahead_cell, left_cell):
+    env = NavEnv(visit_map=5)
+    env.reset(seed=0)
+    _put_robot(env, 4, 4, yaw)
+    env.visits[:] = 0
+    env.visits[ahead_cell] = VISIT_NORM  # -> 1.0
+    env.visits[left_cell] = 1  # -> 1/3
+    window = env._visit_window().reshape(5, 5)  # row 0 = farthest ahead, column 0 = farthest left
+    assert window[1, 2] == pytest.approx(1.0)
+    assert window[2, 1] == pytest.approx(1 / VISIT_NORM)
+    assert window.sum() == pytest.approx(1.0 + 1 / VISIT_NORM)
+
+
+def test_visit_window_is_zero_outside_the_arena():
+    env = NavEnv(visit_map=5)
+    env.reset(seed=0)
+    _put_robot(env, 0, 0, 0.0)  # corner cell, facing +x
+    env.visits[:] = VISIT_NORM  # every arena cell "visited"
+    window = env._visit_window().reshape(5, 5)
+    assert window[:, 4].sum() == 0  # 2 cells to the right = -y, outside
+    assert window[4, :].sum() == 0  # 2 cells behind = -x, outside
+    assert window[2, 2] == pytest.approx(1.0)
