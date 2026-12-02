@@ -25,8 +25,9 @@
 #     18 envs on panamint ~ 1 / (16 ms / 18 + 1.25 ms) ~ 470 steps/s (the single-thread update
 #     takes ~60% of the time). 200 min x 470/s ~ 5.6M steps, minus evaluations (3 x 30 episodes
 #     on the last stage, 2-5 min each) -> EST_STEPS = 5M.
-#   Not measured on panamint with 18 envs yet: run MEASURE=1 first and pass EST_STEPS=... if the
-#   estimate printed there is far from 5M.
+#   panamint, MEASURE=1 with 18 envs (2 Dec): 526 steps/s after 2 rollouts + 1 update (stage 0);
+#   training runs 1 rollout + 1 update, so it is slower: MEASURE=1 now prints that value.
+#   Run MEASURE=1 first and pass EST_STEPS=... if the estimate printed there is far from 5M.
 # Benchmark (600 episodes): rw_* on panamint with 4 workers took 430-870 s (1700-3500 worker-s),
 #   with 19 workers ~2-4 min + model loading -> <= ~5 min each; both fit in the 40 min left.
 #
@@ -69,10 +70,15 @@ if [ "${MEASURE:-0}" = 1 ]; then
   nice -n 10 $PY -m tb3_nav.train_ppo --timesteps "$steps" --n-envs "$N_ENVS" --run-name "$name" \
       --n-steps "$N_STEPS" --batch-size "$BATCH" --save-freq 1000000000 --eval-freq 1000000000 \
       > "runs/_logs/$name.log" 2>&1 || die "measurement failed, see runs/_logs/$name.log"
-  fps=$(grep -E '^\|\s+fps' "runs/_logs/$name.log" | tail -1 | tr -dc '0-9')
-  [ -n "$fps" ] || die "no fps in runs/_logs/$name.log"
+  # SB3 prints fps (steps / time since start) after each rollout, BEFORE that rollout's update:
+  # fps1 = 1 rollout, fps2 = 2 rollouts + 1 update. Training = 1 rollout + 1 update each time,
+  # so steady steps/s = S / (C + U) = 1 / (2 / fps2 - 1 / fps1).
+  read -r fps1 fps2 <<< "$(grep -E '^\|\s+fps' "runs/_logs/$name.log" | tr -dc '0-9\n' | head -2 | tr '\n' ' ')"
+  [ -n "${fps2:-}" ] || die "no two fps values in runs/_logs/$name.log"
+  steady=$(awk -v a="$fps1" -v b="$fps2" 'BEGIN { printf "%d", 1 / (2 / b - 1 / a) }')
   # 0.9: evaluations and the time limit overshoot
-  echo "steps/s with one update: $fps -> EST_STEPS=$((fps * TRAIN_MINUTES * 60 * 9 / 10)) for $TRAIN_MINUTES min"
+  echo "steps/s: rollout only $fps1, 2 rollouts + 1 update $fps2 -> training (rollout + update) $steady"
+  echo "-> EST_STEPS=$((steady * TRAIN_MINUTES * 60 * 9 / 10)) for $TRAIN_MINUTES min"
   echo "(the run folder runs/$name can be deleted)"
   exit 0
 fi
