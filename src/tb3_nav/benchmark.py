@@ -112,11 +112,15 @@ def goal_hidden(
 
 def run_episode(task: tuple[str, int]) -> dict:
     mode, episode = task
-    n_inputs = _model.observation_space.shape[
-        0
-    ]  # older models have fewer inputs (cut the rest)
+    # 41-input models (before the stall input) get the observation without its last value
+    n_inputs = _model.observation_space.shape[0]
     if mode not in _envs:
-        _envs[mode] = NavEnv(mode=mode, **TESTS[mode])
+        # no stall end: episodes end only with goal / collision / timeout, as in older benchmarks
+        _envs[mode] = NavEnv(mode=mode, **TESTS[mode], stall_terminate=False)
+        if n_inputs > _envs[mode].observation_space.shape[0]:
+            raise SystemExit(
+                f"model has {n_inputs} inputs, the env gives {_envs[mode].observation_space.shape[0]}"
+            )
     env = _envs[mode]
 
     obs, _ = env.reset(seed=SEED_OFFSET + episode)

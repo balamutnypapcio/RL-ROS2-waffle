@@ -99,6 +99,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="sample actions like in training (default: deterministic, like the evaluation)",
     )
+    parser.add_argument(
+        "--no-stall-end",
+        action="store_true",
+        help="don't end episodes when the robot is stuck (like the benchmark; default: end them, like training)",
+    )
     return parser.parse_args()
 
 
@@ -114,8 +119,14 @@ def main() -> None:
     stage = dict(STAGES[args.stage])
     if args.mode is not None:
         stage["mode"] = args.mode
-    env = NavEnv(**stage)
+    env = NavEnv(**stage, stall_terminate=not args.no_stall_end)
     print(f"Stage {args.stage}: {stage}")
+    # 41-input models (before the stall input) get the observation without its last value
+    n_inputs = model.observation_space.shape[0]
+    if n_inputs > env.observation_space.shape[0]:
+        raise SystemExit(
+            f"Model has {n_inputs} inputs, the env gives {env.observation_space.shape[0]}"
+        )
 
     # The key callback runs in the viewer's thread, so it only sets flags for the main loop
     keys = {"skip": False, "paused": False}
@@ -146,7 +157,7 @@ def main() -> None:
                 time.sleep(0.05)
                 continue
 
-            action, _ = model.predict(obs, deterministic=not args.stochastic)
+            action, _ = model.predict(obs[:n_inputs], deterministic=not args.stochastic)
             with viewer.lock():
                 obs, reward, terminated, truncated, info = env.step(action)
                 draw_rays(viewer, env.lidar.scan(env.data, return_points=True)[1])
@@ -154,14 +165,8 @@ def main() -> None:
             viewer.sync()
 
             if terminated or truncated or keys["skip"]:
-                if info["is_success"]:
-                    outcome = "goal"
-                elif terminated:
-                    outcome = "collision"
-                elif truncated:
-                    outcome = "timeout"
-                else:
-                    outcome = "skipped"
+                # goal / collision / stall / timeout, None = skipped with N
+                outcome = info["outcome"] or "skipped"
                 outcomes[outcome] += 1
                 episode += 1
                 finished = episode - outcomes["skipped"]
@@ -169,7 +174,7 @@ def main() -> None:
                 print(
                     f"episode {episode:3d}: {outcome:9s} {info['steps']:4d} steps, reward {episode_reward:6.1f}"
                     f"   | goal {outcomes['goal']}/{finished} ({rate:.0%}), "
-                    f"collision {outcomes['collision']}, timeout {outcomes['timeout']}"
+                    f"collision {outcomes['collision']}, stall {outcomes['stall']}, timeout {outcomes['timeout']}"
                 )
 
                 if args.episodes and episode >= args.episodes:
