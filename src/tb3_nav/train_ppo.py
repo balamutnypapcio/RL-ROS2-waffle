@@ -9,8 +9,15 @@ Every run gets its own folder:
         config.json      all settings of the run (args, curriculum, PPO hyperparameters)
         plots/training.png, metrics.csv   training curves (plot_run.py, made at the end)
 
-Curriculum: training starts on STAGES[0] and moves to the next stage when the specified number of timesteps has been reached.
+Curriculum: training starts on STAGES[0] and moves to the next stage when BOTH
+    - the env steps reached the stage's start (--stage-starts, the MINIMUM start), and
+    - the success rate of the last STATS_WINDOW training episodes is >= --advance-success.
+If a stage lasts --stage-force-factor times its planned length (next start - its start), the move is
+forced. Every stage change (step, reason, success rate) is saved in config.json.
 Evaluation always runs on the last stage (the target task), so eval/* is comparable over time.
+
+--max-minutes stops the training after that wall time (final_model.zip is saved as usual);
+--timesteps stays the upper limit of env steps.
 
 Usage (same as: python -m tb3_nav.train_ppo ...):
     tb3-train --timesteps 1000000 --n-envs 4
@@ -19,6 +26,7 @@ Usage (same as: python -m tb3_nav.train_ppo ...):
 
 import argparse
 import json
+import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -33,7 +41,6 @@ from stable_baselines3.common.callbacks import (
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
-# from tb3_nav.expand_model import expand_model
 from tb3_nav.make_scene import ROOT
 from tb3_nav.nav_env import NavEnv, REWARD
 from tb3_nav.plot_run import plot_run
@@ -67,10 +74,12 @@ STAGE_STARTS = [
     1_000_000,
     2_500_000,
     8_000_000,
-]  # long run; short runs give --stage-starts
+]  # minimum starts of a long run; short runs give --stage-starts
 STATS_WINDOW = (
-    100  # recent training episodes used for the logged success / outcome rates
+    100  # recent training episodes used for the curriculum and the logged outcome rates
 )
+ADVANCE_SUCCESS = 0.5  # success rate over STATS_WINDOW episodes needed to move to the next stage
+STAGE_FORCE_FACTOR = 3.0  # a stage longer than this x its planned length moves on anyway
 
 # PPO hyperparameters. Change one at a time and compare runs in TensorBoard
 # (every run saves its settings to runs/<run_name>/config.json).
@@ -87,7 +96,7 @@ PPO_KWARGS = dict(
     ent_coef=0.005,  # small bonus for random actions, so the policy doesn't settle on "stand still" too early
     vf_coef=0.5,
     max_grad_norm=0.5,
-    # 41 inputs (36 LiDAR rays + 5) - bigger than the default 64x64 network
+    # 42 inputs (36 LiDAR rays + 6) - bigger than the default 64x64 network
     policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256])),
 )
 
@@ -184,7 +193,27 @@ def parse_args() -> argparse.Namespace:
         type=int,
         nargs="+",
         default=None,
-        help="env step where each stage of STAGES starts (default: STAGE_STARTS)",
+        help="minimum env step where each stage of STAGES starts (default: STAGE_STARTS)",
+    )
+    parser.add_argument(
+        "--advance-success",
+        type=float,
+        default=ADVANCE_SUCCESS,
+        help=f"training success rate over the last {STATS_WINDOW} episodes needed for the next stage "
+        f"(default: {ADVANCE_SUCCESS})",
+    )
+    parser.add_argument(
+        "--stage-force-factor",
+        type=float,
+        default=STAGE_FORCE_FACTOR,
+        help="force the next stage when a stage lasts this x its planned length "
+        f"(default: {STAGE_FORCE_FACTOR})",
+    )
+    parser.add_argument(
+        "--max-minutes",
+        type=float,
+        default=None,
+        help="stop the training after this wall time and save final_model.zip (default: no limit)",
     )
     # PPO hyperparameters: override PPO_KWARGS (new model) or the values stored in --init-model
     ppo = parser.add_argument_group(
@@ -209,45 +238,100 @@ def parse_reward(items: list[str]) -> dict:
 
 
 class CurriculumCallback(BaseCallback):
-    """Moves all training envs to the next stage at fixed env steps (STAGE_STARTS)."""
+    """Moves all training envs to the next stage when it may start and the robot is good enough.
+
+    Next stage when the env steps (of this run) >= its start in `starts` AND the last `window`
+    training episodes of the current stage are all there with a success rate >= advance_success.
+    Forced when the current stage has lasted force_factor x its planned length (next start - own start).
+    Every change is kept in self.changes: {stage, step, reason ("success" / "forced"), success_rate}.
+    """
 
     def __init__(
-        self, stages: list[dict], starts: list[int], window: int, verbose: int = 1
+        self,
+        stages: list[dict],
+        starts: list[int],
+        window: int,
+        advance_success: float = ADVANCE_SUCCESS,
+        force_factor: float = STAGE_FORCE_FACTOR,
+        verbose: int = 1,
     ):
         super().__init__(verbose)
-        assert len(stages) == len(starts), "one start step per stage"
+        if len(stages) != len(starts):
+            raise ValueError(f"one start step per stage: {len(stages)} stages, {len(starts)} starts")
+        if list(starts) != sorted(starts) or starts[0] != 0:
+            raise ValueError(f"stage starts must begin with 0 and grow: {starts}")
+        if force_factor < 1:
+            raise ValueError(f"force_factor must be >= 1, got {force_factor}")
         self.stages = stages
         self.starts = starts
+        self.advance_success = advance_success
+        self.force_factor = force_factor
         self.stage = 0
-        self.successes = deque(maxlen=window)  # only for logging now
+        self.stage_began = 0  # step (of this run) where the current stage started
+        self.successes = deque(maxlen=window)  # episodes of the current stage only
+        self.changes = []
+        self.offset = 0
+
+    def _on_training_start(self) -> None:
+        self.offset = self.num_timesteps  # 0 for a new model, e.g. 16M when continuing
 
     def _on_step(self) -> bool:
         # A VecEnv resets finished envs by itself; info of the done step is still the last step's info
         for done, info in zip(self.locals["dones"], self.locals["infos"]):
             if done:
                 self.successes.append(float(info["is_success"]))
+        success_rate = float(np.mean(self.successes)) if self.successes else 0.0
         if self.successes:
-            self.logger.record(
-                "curriculum/success_rate", float(np.mean(self.successes))
-            )
+            self.logger.record("curriculum/success_rate", success_rate)
 
-        while (
-            self.stage + 1 < len(self.stages)
-            and self.num_timesteps - self.offset >= self.starts[self.stage + 1]
-        ):
+        reason = self._advance_reason(self.num_timesteps - self.offset, success_rate)
+        if reason:
+            step = self.num_timesteps - self.offset
             self.stage += 1
+            self.stage_began = step
+            self.changes.append(
+                dict(stage=self.stage, step=step, reason=reason, success_rate=round(success_rate, 3))
+            )
             self.training_env.env_method("set_difficulty", **self.stages[self.stage])
             self.successes.clear()
             if self.verbose:
                 print(
-                    f"\n[curriculum] step {self.num_timesteps} -> stage {self.stage}: {self.stages[self.stage]}"
+                    f"\n[curriculum] step {step} -> stage {self.stage} ({reason}, "
+                    f"success {success_rate:.0%}): {self.stages[self.stage]}"
                 )
 
         self.logger.record("curriculum/stage", self.stage)
         return True
 
-    def _on_training_start(self) -> None:
-        self.offset = self.num_timesteps  # 0 for a new model, e.g. 16M when continuing
+    def _advance_reason(self, step: int, success_rate: float) -> str | None:
+        """'success' / 'forced' if the run should move to the next stage now, else None."""
+        if self.stage + 1 >= len(self.stages):
+            return None
+        next_start = self.starts[self.stage + 1]
+        planned = next_start - self.starts[self.stage]
+        window_full = len(self.successes) == self.successes.maxlen
+        if step >= next_start and window_full and success_rate >= self.advance_success:
+            return "success"
+        if step - self.stage_began >= self.force_factor * planned and step >= next_start:
+            return "forced"
+        return None
+
+
+class WallClockLimitCallback(BaseCallback):
+    """Stops the training (learn() returns normally) when the wall time passes the deadline."""
+
+    def __init__(self, deadline: float, verbose: int = 1):
+        super().__init__(verbose)
+        self.deadline = deadline  # time.monotonic() value
+        self.stopped = False
+
+    def _on_step(self) -> bool:
+        if time.monotonic() >= self.deadline:
+            self.stopped = True
+            if self.verbose:
+                print(f"\n[time limit] stopping at step {self.num_timesteps}")
+            return False
+        return True
 
 
 class EpisodeStatsCallback(BaseCallback):
@@ -255,6 +339,7 @@ class EpisodeStatsCallback(BaseCallback):
 
     Logged to TensorBoard (over the last `window` finished episodes):
         episode/collision_rate     share of episodes that ended with a collision
+        episode/stall_rate         share of episodes ended because the robot stopped making progress
         episode/timeout_rate       share of episodes that ran out of steps
         episode/min_obstacle_dist  mean of the closest distance to an obstacle per episode [m]
     """
@@ -263,7 +348,7 @@ class EpisodeStatsCallback(BaseCallback):
         super().__init__(verbose)
         self.outcomes = deque(
             maxlen=window
-        )  # "goal" / "collision" / "timeout" per episode
+        )  # "goal" / "collision" / "stall" / "timeout" per episode
         self.min_dists = deque(maxlen=window)  # closest obstacle distance per episode
 
     def _on_step(self) -> bool:
@@ -273,10 +358,9 @@ class EpisodeStatsCallback(BaseCallback):
                 self.min_dists.append(info["min_obstacle_dist"])
 
         if self.outcomes:
-            collision_rate = np.mean([o == "collision" for o in self.outcomes])
-            timeout_rate = np.mean([o == "timeout" for o in self.outcomes])
-            self.logger.record("episode/collision_rate", float(collision_rate))
-            self.logger.record("episode/timeout_rate", float(timeout_rate))
+            for outcome in ("collision", "stall", "timeout"):
+                rate = np.mean([o == outcome for o in self.outcomes])
+                self.logger.record(f"episode/{outcome}_rate", float(rate))
             self.logger.record(
                 "episode/min_obstacle_dist", float(np.mean(self.min_dists))
             )
@@ -284,6 +368,7 @@ class EpisodeStatsCallback(BaseCallback):
 
 
 def main() -> None:
+    t_start = time.monotonic()  # --max-minutes counts from here (env setup included)
     args = parse_args()
     run_name = args.run_name or datetime.now().strftime("ppo_%Y%m%d_%H%M%S")
     run_dir = args.out / run_name
@@ -309,21 +394,13 @@ def main() -> None:
     init_model = args.init_model
 
     print(f"Reward: { ({**REWARD, **reward}) }  (changed: {reward or 'nothing'})")
-
-    # # Visit map (memory): the env must give the model exactly the inputs it was built for
-    # init_model, visit_map = args.init_model, args.visit_map or 0
-    # if init_model:
-    #     model_visit_map = visit_map_size(PPO.load(init_model, device="cpu").observation_space.shape[0])
-    #     if args.visit_map is None:
-    #         visit_map = model_visit_map
-    #     elif visit_map != model_visit_map:
-    #         if model_visit_map != 0:
-    #             raise SystemExit(f"{init_model} has a {model_visit_map}x{model_visit_map} visit map, "
-    #                              f"can't change it to --visit-map {visit_map}")
-    #         init_model = run_dir / "init_model_expanded.zip"
-    #         expand_model(args.init_model, visit_map).save(init_model)
-    #         print(f"Expanded {args.init_model} with a {visit_map}x{visit_map} visit map -> {init_model}")
-    # print(f"Visit map: {f'{visit_map}x{visit_map}' if visit_map else 'off'}")
+    curriculum = CurriculumCallback(
+        stages,
+        starts=stage_starts,
+        window=STATS_WINDOW,
+        advance_success=args.advance_success,
+        force_factor=args.stage_force_factor,
+    )  # made before the envs: bad --stage-starts stop the run right away
 
     # Training envs: each in its own process (MuJoCo + Python LiDAR are CPU-bound).
     # make_vec_env wraps every env in a Monitor, so episode reward / length show up in the logs.
@@ -362,9 +439,13 @@ def main() -> None:
             deterministic=True,
             warn=False,
         ),  # train env is Subproc, eval env Dummy - that's fine here
-        CurriculumCallback(stages, starts=stage_starts, window=STATS_WINDOW),
+        curriculum,
         EpisodeStatsCallback(window=STATS_WINDOW),
     ]
+    time_limit = None
+    if args.max_minutes is not None:
+        time_limit = WallClockLimitCallback(t_start + 60 * args.max_minutes)
+        callbacks.append(time_limit)
 
     if init_model:
         # Continue: weights, optimizer state and the step counter come from the file.
@@ -393,15 +474,19 @@ def main() -> None:
     config = dict(
         args=vars(args),
         stages=stages,
-        stage_starts=stage_starts,
+        stage_starts=stage_starts,  # minimum starts, the stage changes are in "stage_changes"
         stats_window=STATS_WINDOW,
+        advance_success=args.advance_success,
+        stage_force_factor=args.stage_force_factor,
+        max_minutes=args.max_minutes,
         ppo=effective_ppo(model),
         ppo_overrides=overrides,
         start_timesteps=model.num_timesteps,
         reward={**REWARD, **reward},
         reward_overrides=reward,
     )
-    (run_dir / "config.json").write_text(json.dumps(config, indent=2, default=str))
+    config_path = run_dir / "config.json"
+    config_path.write_text(json.dumps(config, indent=2, default=str))
     print(f"PPO: {config['ppo']}  (changed: {overrides or 'nothing'})")
 
     model.learn(
@@ -412,6 +497,19 @@ def main() -> None:
     )
     model.save(run_dir / "final_model")
     print(f"Saved: {run_dir / 'final_model.zip'}")
+
+    # What happened during the run: stage changes and why the training stopped
+    config.update(
+        stage_changes=curriculum.changes,
+        end_timesteps=model.num_timesteps,
+        stopped_by="max_minutes" if time_limit and time_limit.stopped else "timesteps",
+        wall_minutes=round((time.monotonic() - t_start) / 60, 1),
+    )
+    config_path.write_text(json.dumps(config, indent=2, default=str))
+    print(
+        f"Stopped by {config['stopped_by']} at step {model.num_timesteps} "
+        f"after {config['wall_minutes']} min; stage changes: {curriculum.changes}"
+    )
 
     train_env.close()
     eval_env.close()
