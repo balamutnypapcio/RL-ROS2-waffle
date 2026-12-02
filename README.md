@@ -62,7 +62,7 @@ Every run is saved in its own folder `runs/<date_time>/`:
 
 `plots/training.png` shows the success rate, episode reward and length (training vs. evaluation), the curriculum stage, the value-function fit and the policy's exploration. Dashed vertical lines mark curriculum stage changes. For interactive plots use `tensorboard --logdir runs`.
 
-**Curriculum:** training starts on easy maps (0–3 obstacles, goal close by). When the robot reaches the goal in 70% of the last 100 episodes, it moves to a harder stage. The last stage mixes the `random`, `rooms` and `maze` map types. Evaluation always runs on the last stage. After every stage change `rollout/ep_rew_mean` drops because the task got harder, not because the model got worse. Stages and hyperparameters are at the top of `src/tb3_nav/train_ppo.py` (`STAGES` and `PPO_KWARGS`).
+**Curriculum:** training starts on easy maps (0–3 obstacles, goal close by). It moves to a harder stage when the run reached the stage's minimum start (`--stage-starts`) **and** the robot reached the goal in at least 50% (`--advance-success`) of the last 100 episodes of the current stage. A stage that lasts 3× (`--stage-force-factor`) its planned length moves on anyway. Every stage change (step, `success` / `forced`, success rate) is saved in `config.json` (`stage_changes`). `--max-minutes` stops the training after that wall time and saves `final_model.zip`. The last stage mixes the `random`, `rooms` and `maze` map types. Evaluation always runs on the last stage. After every stage change `rollout/ep_rew_mean` drops because the task got harder, not because the model got worse. Stages and hyperparameters are at the top of `src/tb3_nav/train_ppo.py` (`STAGES` and `PPO_KWARGS`).
 
 ### Watching a trained model (`tb3-play`)
 
@@ -75,7 +75,7 @@ tb3-play runs/<name> --mode maze            # only one map type: random, rooms o
 tb3-play runs/<name> --speed 3              # 3x faster than real time
 ```
 
-Episodes run one after another on new maps. The terminal shows how each one ended (goal, collision or timeout) and the running totals. Keys in the viewer: **N** skips to the next episode, **Space** pauses. By default the model picks its most likely action, the same as in the evaluation. `--stochastic` samples actions as in training. Other options: `--episodes N` (stop after N episodes) and `--seed` (repeat the same maps).
+Episodes run one after another on new maps. The terminal shows how each one ended (goal, collision, stall or timeout) and the running totals. Keys in the viewer: **N** skips to the next episode, **Space** pauses. By default the model picks its most likely action, the same as in the evaluation. `--stochastic` samples actions as in training. Other options: `--episodes N` (stop after N episodes) and `--seed` (repeat the same maps).
 
 Note: `best_model.zip` is chosen from only `--eval-episodes` evaluation episodes, so `final_model.zip` can be just as good. Compare both.
 
@@ -124,9 +124,10 @@ tests/                      tests (pytest); tests/benchmark/ = benchmark results
 **Environment (`NavEnv`):**
 - **action:** `[v, omega]` in [-1, 1], scaled to 0.26 m/s and 1.82 rad/s;
 - **timing:** physics step 0.005 s × 10 = 0.05 s per action;
-- **observation (43 values):** 36 LiDAR readings / range, robot v and ω (from the wheels), distance to goal / 7.07 m (clipped to 1), sin and cos of the angle to the goal, `gap_from_best` (how much farther than the closest point so far), `stall` (steps since the last new record / 200, clipped to 1);
-- **reward:** 10 × new record of the **path distance** to the goal (BFS over free cells, so walls count) [m], −0.01 per step, proximity penalty up to −0.1 per step (LiDAR 0.25 m → 0.15 m), +30 for the goal, −50 for a collision;
-- **episode end:** goal reached (< 0.2 m), collision (MuJoCo contact between the robot and a wall/block) or step limit (1000–2500, set by the curriculum stage).
+- **observation (42 values):** 36 LiDAR readings / range, robot v and ω (from the wheels), distance to goal / 7.07 m (clipped to 1), sin and cos of the angle to the goal, `stall` (steps since the last path record / 400, clipped to 1; the last value, so 41-input models still run with `obs[:41]`);
+- **path distance:** shortest distance to the goal around the walls, from a distance field computed at reset (0.1 m nodes) and interpolated, so it changes continuously with the robot position (straight-line distance near the goal);
+- **reward:** 10 × the **change** of the path distance in the step [m] (negative when driving away), −0.01 per step, proximity penalty up to −0.1 per step (LiDAR 0.25 m → 0.15 m), −0.02 per step after 60 steps (3 s) without a new path record (better by > 2 cm), −25 for a stall end, +30 for the goal, −50 for a collision. The worst stall costs −35.8, less than a collision. All weights are in `nav_env.REWARD` and can be changed per run (`tb3-train --reward stall=-0.05`);
+- **episode end:** goal reached (< 0.2 m), collision (MuJoCo contact between the robot and a wall/block), **stall** (400 steps = 20 s without a new path record) or step limit (1000–2500, set by the curriculum stage). The benchmark and `tb3-play --no-stall-end` use `NavEnv(stall_terminate=False)`: no stall end, so the results stay comparable with older models.
 
 ## Docker (ROS 2 Humble)
 
