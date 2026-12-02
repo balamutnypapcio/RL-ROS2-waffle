@@ -763,6 +763,195 @@ applies to \emph{all} variants, including the control.
             and 4), not in the PPO hyperparameters.
 \end{enumerate}
 
+% ######################################################################
+\clearpage
+\part*{Part IV: reward weight sweep from scratch (\code{reward\_sweep}, 1--2 Dec)}
+\addcontentsline{toc}{part}{Part IV}
+% ######################################################################
+
+% ======================================================================
+\section{Summary}
+% ======================================================================
+The movement history inputs (visit map, gap from best, stall counter) were
+removed, so the policy now has 41 inputs again. Then every reward weight was
+changed \textbf{one at a time}, strongly up ($\times3$) and down ($\div3$, or 0
+for the small penalties). Every variant was trained from scratch for 2M steps
+with two seeds on the university server \code{panamint}. The main outcomes:
+\begin{itemize}[leftmargin=*]
+      \item \textbf{No single weight change is a clear improvement.} The noise
+            between seeds is larger than almost all effects. The two control runs with
+            the same reward reached 51\% and 14\% goal rate on random maps and rooms.
+      \item \textbf{Three changes are clearly worse with every seed}: a larger
+            collision penalty ($-150$), a larger proximity penalty ($-0.3$) and a smaller
+            progress reward (3). All three end in the same behaviour: the robot stops
+            moving and the episode ends with a timeout (86--94\% in rooms).
+      \item \textbf{Standing still is the main failure mode}, not collisions. It
+            also appears in weaker runs of the base reward (control seed 1).
+      \item The current weights stay. The two candidates for a follow-up are a
+            larger time penalty (best mean, but very different seeds) and a smaller goal
+            bonus (the most consistent variant).
+\end{itemize}
+
+% ======================================================================
+\section{Setup}
+% ======================================================================
+
+\paragraph{14. No movement history in the observation (\code{096be85}).}
+The visit map and the two history inputs (gap from the best path distance,
+steps since the last record) did not improve the results in Part~III and were
+removed. The observation is again 41 values: 36 LiDAR rays, linear and angular
+velocity, distance to the goal and $\sin$/$\cos$ of the goal angle. Models with
+43 inputs (e.g.\ \code{world2\_s0} 37M) cannot be loaded on this branch any more;
+their benchmark results stay in \code{tests/benchmark/}.
+
+\paragraph{15. Reward weights as a run parameter (\code{f7087f7}).}
+The five reward weights are now a dictionary \code{REWARD} in
+\code{nav\_env.py} and can be changed per run without changing the code:
+\code{NavEnv(reward=\{...\})} or \code{tb3-train --reward collision=-150}.
+An unknown name is an error. The weights used are saved in \code{config.json}
+of the run.
+
+\paragraph{16. Short curriculum from scratch (\code{d4fef53}).}
+The curriculum starts again from easy maps (Tab.~\ref{tab:rwstages}).
+\code{tb3-train --stage-starts} sets the step where each stage starts, so a short
+run still goes through all stages.
+
+\begin{table}[H]
+      \centering\small
+      \begin{tabular}{@{}c l c c c r@{}}
+            \toprule
+            Stage & Maps                               & Blocks & Min.\ distance & Max.\ steps & Start (sweep) \\
+            \midrule
+            0     & random                             & 0--3   & 2 cells        & 500         & 0             \\
+            1     & random                             & 3--7   & 3 cells        & 1000        & 150k          \\
+            2     & random                             & 7--12  & 5 cells        & 1000        & 300k          \\
+            3     & random 1/3, rooms 2/3              & 7--12  & 5 cells        & 1500        & 700k          \\
+            4     & random 1/5, rooms 2/5, maze 2/5    & 7--12  & 5 cells        & 2500        & 1.2M          \\
+            \bottomrule
+      \end{tabular}
+      \caption{Curriculum of the reward sweep (default starts for long runs:
+            0, 0.5M, 1M, 2.5M, 8M).}
+      \label{tab:rwstages}
+\end{table}
+
+\paragraph{17. Reward sweep script and the server (\code{b3f1259}, \code{dbb3123}).}
+\code{scripts/reward\_sweep.sh} trains each variant and runs the standard
+benchmark on its final model. \code{JOBS} variants run at the same time with
+\code{N\_ENVS} environments each, so the sweep uses about
+\code{JOBS}$\times$(\code{N\_ENVS}+1) cores. \code{SEEDS="0 1"} repeats every
+variant for each seed (seed~0: \code{rw\_<name>}, seed~$k$:
+\code{rw\_<name>\_s<k>}). Finished variants are skipped.
+
+The runs were made on \code{panamint} (64 cores, AMD Opteron 6276, no GPU,
+shared with other users). One important setting: with one thread per process
+(\code{OMP\_NUM\_THREADS=1}) a run with 8 environments reaches 360 steps/s, with
+the default 64 threads only 66 steps/s, because the processes fight for the cores.
+
+\begin{table}[H]
+      \centering\small
+      \begin{tabularx}{\textwidth}{@{}l X@{}}
+            \toprule
+            Training  & from scratch, 2M steps, 4 environments, curriculum of Tab.~\ref{tab:rwstages}, seeds 0 and 1 \\
+            PPO       & as in Tab.~\ref{tab:ftsetup} (base)                                                        \\
+            Reward    & progress 10, time $-0.01$ per step, goal $+30$, collision $-50$, proximity $-0.1$      \\
+            Benchmark & \code{final\_model.zip}, benchmark v2, 200 maps per type                                  \\
+            Time      & about 2.7\,h per run ($\approx$220 steps/s), 6 runs in parallel (30 cores);
+                        21 runs in about 11\,h                                                                    \\
+            \bottomrule
+      \end{tabularx}
+      \caption{Settings of the reward sweep \code{rw}.}
+      \label{tab:rwsetup}
+\end{table}
+
+% ======================================================================
+\section{Results}
+% ======================================================================
+
+\begin{table}[H]
+      \centering\small
+      \begin{tabular}{@{}l l c c c c c@{}}
+            \toprule
+                                    &                              & \multicolumn{3}{c}{Random + rooms goal} & Maze goal & Rooms timeout \\
+            Variant                 & Change                       & seed 0 & seed 1 & mean                   & mean      & mean          \\
+            \midrule
+            \code{control}          & --                           & 51.0   & 13.8   & 32.4                   & 8.8       & 68.5          \\
+            \midrule
+            \code{progress3}        & progress $10\to3$            & 1.8    & --     & \textbf{1.8}           & 0.0       & 86            \\
+            \code{progress30}       & progress $10\to30$           & 34.0   & 26.5   & 30.2                   & 8.5       & 67            \\
+            \code{goal10}           & goal $30\to10$               & 34.0   & 33.8   & 33.9                   & 16.2      & 56            \\
+            \code{goal100}          & goal $30\to100$              & 40.2   & 22.5   & 31.4                   & 1.5       & 55            \\
+            \code{coll15}           & collision $-50\to-15$        & 49.8   & 4.2    & 27.0                   & 5.2       & 73.5          \\
+            \code{coll150}          & collision $-50\to-150$       & 0.5    & 2.0    & \textbf{1.2}           & 0.5       & 93.5          \\
+            \code{time0}            & time $-0.01\to0$             & 18.8   & 37.2   & 28.0                   & 8.8       & 64            \\
+            \code{time0.03}         & time $-0.01\to-0.03$         & 65.2   & 13.8   & 39.5                   & 4.5       & 54            \\
+            \code{prox0}            & proximity $-0.1\to0$         & 37.0   & 22.0   & 29.5                   & 4.5       & 67.5          \\
+            \code{prox0.3}          & proximity $-0.1\to-0.3$      & 10.0   & 12.5   & \textbf{11.2}          & 0.8       & 89.5          \\
+            \bottomrule
+      \end{tabular}
+      \caption{Benchmark v2 of the reward sweep in \%, 200 maps per type. ``Random +
+            rooms'' is the mean goal rate of these two map types. \code{progress3} has
+            only seed~0 (it was clearly worse already). Bold: worse than both control
+            seeds with every seed.}
+      \label{tab:rwresults}
+\end{table}
+
+\begin{figure}[H]
+      \centering
+      \includegraphics[width=\textwidth]{figures/reward_sweep_rw.png}
+      \caption{Goal rate (mean of random maps and rooms) of every variant and seed.
+            The grey band is the range between the two control seeds: a variant inside
+            it cannot be told apart from the base reward.}
+      \label{fig:rwsweep}
+\end{figure}
+
+\paragraph{Observations.}
+\begin{itemize}[leftmargin=*]
+      \item \textbf{Seed noise dominates.} With the same reward, seed~0 reached
+            68\% / 34\% (random / rooms) and seed~1 only 23\% / 4.5\%. In seed~1 the
+            training success rose to 58\% at 0.4--0.8M steps and then fell to 7\% at the
+            end, after the rooms stage started (0.7M): the policy learned to stand still (93\%
+            timeouts in rooms). Seed~1 was lower than or equal to seed~0 for 7 of the 10 variants
+            with both seeds, so a seed acts in a similar way on all rewards (same
+            initial weights and the same order of maps).
+      \item \textbf{Stronger penalties make the robot stop.} \code{coll150} and
+            \code{prox0.3} are below both control seeds with both seeds. Their collision
+            rate is low (4--10\% on random maps), but 86--94\% of the room episodes end
+            with a timeout. Standing still costs only $-0.01$ per step ($-10$ in 1000
+            steps), much less than one collision.
+      \item \textbf{The progress reward is necessary.} With a weight of 3 the robot
+            almost does not learn (1.8\%). A weight of 30 is inside the control range;
+            it had fewer collisions with seed~0 (7.5\% vs 18\% on random maps), but not
+            with seed~1.
+      \item \textbf{Weaker penalties do not fix the stopping.} \code{coll15},
+            \code{prox0} and \code{time0} are all inside the control range. \code{coll15}
+            stops just like the control with seed~1 (4\% goal, 84--86\% timeouts).
+      \item \textbf{Candidates.} \code{time0.03} has the best mean (39.5\%) and the
+            best single run of the sweep (80\% / 50\%), but its seed~1 stopped like the
+            control seed~1. \code{goal10} is the most consistent variant (34.0 and
+            33.8) and has the best maze result (31\% with seed~0, close to the 33\% of
+            the 37M model). Both are single observations and need more seeds.
+      \item \textbf{The maze is not measured by this sweep.} After 2M steps the maze
+            goal rate is 0--16\% for every variant, as for the old 2M model
+            \code{jakub\_ppo\_2M} (11.5\%). The variants are compared on random maps and
+            rooms.
+\end{itemize}
+
+% ======================================================================
+\section{Next steps}
+% ======================================================================
+\begin{enumerate}[leftmargin=*]
+      \item Keep the current reward weights. Do not make the penalties stronger.
+      \item Before any combination: seeds 2 and 3 for \code{control}, \code{goal10}
+            and \code{time0.03} (6 runs, one round of about 2.7\,h with
+            \code{JOBS=6}). With four seeds per variant a difference of about
+            15 points can be seen.
+      \item If a variant stays better with four seeds, train it for a longer time
+            (e.g.\ 8--10M steps with the default stage starts) overnight.
+      \item Work on the stopping directly (one change at a time): it starts when the
+            rooms stage begins, so a smoother step from random maps to rooms is one
+            option.
+\end{enumerate}
+
 \section{DO TO}
 \begin{itemize}
       \item dołozenie aby trening modelu douczał poprzedni model
