@@ -18,4 +18,5 @@ runs/_logs/
 report/*.aux
 report/*.log
 report/*.out
-report/*.synctex.gz.venv
+report/*.synctex.gz
+.venv
