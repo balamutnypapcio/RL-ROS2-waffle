@@ -20,3 +20,6 @@ report/*.log
 report/*.out
 report/*.synctex.gz
 .venv
+
+# Weekend sweep csw: all runs stay on panamint, one median-seed model per variant is added with git add -f
+runs/_csw/*

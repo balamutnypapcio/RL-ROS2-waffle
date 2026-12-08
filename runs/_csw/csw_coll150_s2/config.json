@@ -1,0 +1,177 @@
+{
+  "args": {
+    "timesteps": 3500000,
+    "n_envs": 4,
+    "seed": 2,
+    "run_name": "csw_coll150_s2",
+    "out": "/home/mtulewic/RL-ROS2-waffle/runs",
+    "save_freq": 1000000000,
+    "eval_freq": 1000000,
+    "eval_episodes": 10,
+    "init_model": null,
+    "stage": null,
+    "reward": [
+      "collision=-150"
+    ],
+    "stage_starts": [
+      0,
+      225000,
+      450000,
+      1050000,
+      1800000
+    ],
+    "advance_success": 0.5,
+    "stage_force_factor": 3.0,
+    "visit_map": 5,
+    "max_minutes": null,
+    "learning_rate": null,
+    "n_steps": 9728,
+    "batch_size": 256,
+    "n_epochs": null,
+    "gamma": null,
+    "gae_lambda": null,
+    "clip_range": null,
+    "ent_coef": null,
+    "vf_coef": null,
+    "max_grad_norm": null
+  },
+  "stages": [
+    {
+      "mode": "random",
+      "n_obstacles": [
+        0,
+        3
+      ],
+      "min_dist_cells": 2,
+      "max_steps": 500
+    },
+    {
+      "mode": "random",
+      "n_obstacles": [
+        3,
+        7
+      ],
+      "min_dist_cells": 3,
+      "max_steps": 1000
+    },
+    {
+      "mode": "random",
+      "n_obstacles": [
+        7,
+        12
+      ],
+      "min_dist_cells": 5,
+      "max_steps": 1000
+    },
+    {
+      "mode": [
+        "random",
+        "rooms",
+        "rooms"
+      ],
+      "n_obstacles": [
+        7,
+        12
+      ],
+      "min_dist_cells": 5,
+      "max_steps": 1500
+    },
+    {
+      "mode": [
+        "random",
+        "rooms",
+        "rooms",
+        "maze",
+        "maze"
+      ],
+      "n_obstacles": [
+        7,
+        12
+      ],
+      "min_dist_cells": 5,
+      "max_steps": 2500
+    }
+  ],
+  "stage_starts": [
+    0,
+    225000,
+    450000,
+    1050000,
+    1800000
+  ],
+  "stats_window": 100,
+  "advance_success": 0.5,
+  "stage_force_factor": 3.0,
+  "max_minutes": null,
+  "ppo": {
+    "learning_rate": 0.0003,
+    "n_steps": 9728,
+    "batch_size": 256,
+    "n_epochs": 10,
+    "gamma": 0.995,
+    "gae_lambda": 0.95,
+    "clip_range": 0.2,
+    "ent_coef": 0.005,
+    "vf_coef": 0.5,
+    "max_grad_norm": 0.5,
+    "policy_kwargs": {
+      "net_arch": {
+        "pi": [
+          256,
+          256
+        ],
+        "vf": [
+          256,
+          256
+        ]
+      }
+    }
+  },
+  "ppo_overrides": {
+    "n_steps": 9728,
+    "batch_size": 256
+  },
+  "start_timesteps": 0,
+  "reward": {
+    "progress": 10,
+    "time": -0.01,
+    "goal": 30,
+    "collision": -150.0,
+    "proximity": -0.1,
+    "stall": -0.02,
+    "stall_end": -25
+  },
+  "reward_overrides": {
+    "collision": -150.0
+  },
+  "visit_map": 5,
+  "stage_changes": [
+    {
+      "stage": 1,
+      "step": 675000,
+      "reason": "forced",
+      "success_rate": 0.23
+    },
+    {
+      "stage": 2,
+      "step": 737264,
+      "reason": "success",
+      "success_rate": 0.51
+    },
+    {
+      "stage": 3,
+      "step": 1433276,
+      "reason": "success",
+      "success_rate": 0.5
+    },
+    {
+      "stage": 4,
+      "step": 1800000,
+      "reason": "success",
+      "success_rate": 0.51
+    }
+  ],
+  "end_timesteps": 3502080,
+  "stopped_by": "timesteps",
+  "wall_minutes": 273.2
+}

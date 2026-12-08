@@ -1,0 +1,85 @@
+{
+  "info": {
+    "name": "csw_stallend8_s3",
+    "model": "runs/csw_stallend8_s3/final_model.zip",
+    "date": "2026-12-05T01:33:00",
+    "git_commit": "0d0aef8",
+    "episodes_per_mode": 200,
+    "seed_offset": 20000,
+    "tests": {
+      "random": {
+        "n_obstacles": [
+          7,
+          12
+        ],
+        "min_dist_cells": 5,
+        "max_steps": 1000
+      },
+      "rooms": {
+        "n_obstacles": [
+          7,
+          12
+        ],
+        "min_dist_cells": 5,
+        "max_steps": 1000
+      },
+      "maze": {
+        "n_obstacles": [
+          8,
+          15
+        ],
+        "min_dist_cells": 5,
+        "max_steps": 2500
+      }
+    },
+    "scene": {
+      "grid_size": 9,
+      "cell_size_m": 0.7,
+      "physics_timestep_s": 0.005,
+      "frame_skip": 10
+    },
+    "model_info": {
+      "num_timesteps": 3502080,
+      "n_inputs": 67
+    },
+    "duration_s": 638
+  },
+  "results": {
+    "random": {
+      "episodes": 200,
+      "goal_rate": 0.75,
+      "collision_rate": 0.115,
+      "timeout_rate": 0.135,
+      "goal_rate_visible": 0.914,
+      "goal_rate_hidden": 0.662,
+      "n_visible": 70,
+      "n_hidden": 130,
+      "median_steps_to_goal": 463.0,
+      "median_min_obstacle_dist_m": 0.286
+    },
+    "rooms": {
+      "episodes": 200,
+      "goal_rate": 0.415,
+      "collision_rate": 0.125,
+      "timeout_rate": 0.46,
+      "goal_rate_visible": 0.906,
+      "goal_rate_hidden": 0.321,
+      "n_visible": 32,
+      "n_hidden": 168,
+      "median_steps_to_goal": 443.0,
+      "median_min_obstacle_dist_m": 0.254
+    },
+    "maze": {
+      "episodes": 200,
+      "goal_rate": 0.065,
+      "collision_rate": 0.41,
+      "timeout_rate": 0.525,
+      "goal_rate_visible": 0.5,
+      "goal_rate_hidden": 0.061,
+      "n_visible": 2,
+      "n_hidden": 198,
+      "median_steps_to_goal": 532.0,
+      "median_min_obstacle_dist_m": 0.175
+    }
+  }
+}
