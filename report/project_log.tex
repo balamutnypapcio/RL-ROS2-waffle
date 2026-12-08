@@ -952,6 +952,233 @@ the default 64 threads only 66 steps/s, because the processes fight for the core
             option.
 \end{enumerate}
 
+% ######################################################################
+\clearpage
+\part*{Part V: continuous path reward with a stall end, and its weight sweep (\code{reward/continuous-stall}, 2--8 Dec)}
+\addcontentsline{toc}{part}{Part V}
+% ######################################################################
+
+% ======================================================================
+\section{Summary}
+% ======================================================================
+Part~IV showed that the main failure of the old reward was a robot that stops moving.
+The new reward punishes exactly that: the progress is now continuous, and an
+episode in which the robot does not get closer to the goal for 20\,s ends with a
+penalty. The memory input (visit map) is back as an option. The main outcomes:
+\begin{itemize}[leftmargin=*]
+      \item \textbf{The new reward learns reliably.} Over 9 seeds the control reaches
+            58.7\% on random maps and rooms after 3.5M steps (sd 6.2 points). The old
+            reward reached 51\% and 14\% with two seeds after 2M steps (Part~IV).
+      \item \textbf{The new reward is robust to its weights.} 14 of the 15 single
+            changes ($\times3$ or $\div3$) stay within about 6 points of the control. None
+            of the differences is significant with 9 seeds ($|t| \le 1.8$).
+      \item \textbf{Best direction: making a stall more expensive} (\code{stall0.06}
+            and \code{stallend75}, $+6$ points, mostly in rooms). \textbf{Worst:} a
+            larger collision penalty (\code{coll150}, $-5.5$ points, more timeouts).
+      \item \textbf{The memory has no measurable effect} at 3.5M steps (\code{vm0}:
+            $-1.7$ points, $t=-0.7$).
+      \item \textbf{3.5M steps is short.} Rooms stay at about 40\% and the maze at
+            about 11\%. Continuing one run to 5.5M steps raised rooms from 49\% to 64\%.
+\end{itemize}
+
+% ======================================================================
+\section{Changes (Jakub, 2 Dec)}
+% ======================================================================
+
+\paragraph{18. Continuous path reward, stall penalty and stall end (\code{94f20e1}).}
+\begin{itemize}[leftmargin=*]
+      \item \textbf{Path distance.} A distance field to the goal around the walls is
+            computed at reset (7$\times$7 nodes per cell, about 15\,ms) and read by
+            bilinear interpolation. It changes continuously with the robot position.
+            The old cell-based version jumped by up to 0.5\,m at doorways.
+      \item \textbf{Progress} = $10\times$ the change of the path distance in one step.
+            It is negative when the robot drives away; before, only new records counted.
+      \item \textbf{Stall.} A record is a path distance better than the best one of
+            the episode by more than 2\,cm. After 60 steps (3\,s) without a record the
+            robot gets $-0.02$ per step. After 400 steps (20\,s) the episode ends with
+            $-25$ (outcome ``stall''). The worst stall costs
+            $400\cdot(-0.01) + 340\cdot(-0.02) - 25 = -35.8$, less than a collision
+            ($-50$), so driving into a wall is never the cheaper way out.
+      \item \textbf{Observation: 42 inputs.} The stall counter (steps without a record
+            / 400) is the last input, because the episode end depends on it.
+      \item \textbf{Benchmark.} The benchmark runs without the stall end, so its goal /
+            collision / timeout rates stay comparable with all older results.
+\end{itemize}
+
+\paragraph{19. Success-gated curriculum and a time limit (\code{f6c7e4c}).}
+The next stage starts when its (minimum) start step is reached \emph{and} the
+last 100 episodes reached 50\% success. A stage is forced after 3 times its
+planned length. Stage changes are saved in \code{config.json}.
+\code{--max-minutes} stops a run at a wall-clock limit.
+
+\paragraph{20. Visit map as an option (\code{4800bc4}).}
+\code{tb3-train --visit-map 5} adds the 5$\times$5 visit counts around the robot
+(Part~III) after the 42 inputs, 67 inputs in total. The benchmark and
+\code{tb3-play} read the window size from the model.
+
+\paragraph{21. Run scripts (\code{0a73fe9}, \code{d80bea3}).}
+\code{scripts/train\_continuous\_stall.sh} trains one run on up to 20 cores
+and benchmarks the final model and the 2M checkpoint.
+\code{scripts/continue\_training.sh} continues a model on the last stage.
+
+% ======================================================================
+\section{First runs and a second seed}
+% ======================================================================
+
+\begin{table}[H]
+      \centering\small
+      \begin{tabular}{@{}l l r c c c@{}}
+            \toprule
+            Run                            & Setting                                & Steps & Random & Rooms & Maze \\
+            \midrule
+            \code{cs\_s0}                  & new reward, no memory, seed 0          & 3.4M  & 76     & 34    & 10   \\
+            \code{cs\_vm5\_s0}             & new reward, visit map 5, seed 0        & 3.5M  & 76     & 49    & 18   \\
+            \code{cs\_vm5\_s1}             & same, seed 1 (laptop)                  & 3.5M  & 75     & 32    & 8    \\
+            \code{cs\_vm5\_s0\_cont}       & \code{cs\_vm5\_s0} continued, last stage & 5.5M  & \textbf{87} & \textbf{64} & 16 \\
+            \code{cs\_vm5\_s0\_cont}       & same, later                            & 7.5M  & 84     & 62    & \textbf{22} \\
+            \bottomrule
+      \end{tabular}
+      \caption{Goal rate in \% (benchmark v2, 200 maps per type). All runs with 19
+            environments ($19\times2048$ = 38{,}912 samples per PPO update) and the
+            curriculum of Tab.~\ref{tab:rwstages} with the stage starts 0, 225k, 450k,
+            1.05M, 1.8M. The continued run uses 39 environments with \code{n\_steps}
+            1024 (39{,}936 samples per update), seed 1 and only the last stage.}
+      \label{tab:csruns}
+\end{table}
+
+\begin{itemize}[leftmargin=*]
+      \item The second seed of \code{cs\_vm5} is 9 points lower on random maps and rooms
+            (53.8\% vs 62.5\%), but it does not stop moving (46\% timeouts in rooms vs
+            40\%). With the old reward the second seed had 93\%.
+      \item The run of seed~1 on the laptop (Intel i7-1165G7, 8 cores) took 48\,min
+            with the benchmarks; the same run on panamint takes about 2.3\,h. The
+            library versions are the same on both machines; the result depends on the
+            steps, not on the time.
+      \item Continuing to 5.5M steps raises rooms by 15 points. From 5.5M to 7.5M the
+            maze goal rate rises (16\%$\to$22\%), but most maze episodes still end with a
+            collision (59\%).
+\end{itemize}
+
+% ======================================================================
+\section{Weight sweep with 9 seeds (\code{csw}, 2--7 Dec)}
+% ======================================================================
+
+\paragraph{22. Sweep script (\code{scripts/cs\_sweep.sh}).}
+The same test as in Part~IV for the new reward: every weight $\times3$ and
+$\div3$ (0 for the small penalties), plus \code{vm0} without the visit map, all
+from scratch. The queue runs seed by seed, so every finished seed is complete
+for all variants. Results: \code{tests/benchmark/\_csw/}; the 144 runs stay on
+panamint, the model of the median seed of each variant is in \code{runs/\_csw/}.
+\code{scripts/plot\_sweep.py} draws Fig.~\ref{fig:cswsweep} and the table
+\code{sweep\_csw.csv}.
+
+\begin{table}[H]
+      \centering\small
+      \begin{tabularx}{\textwidth}{@{}l X@{}}
+            \toprule
+            Base      & \code{cs\_vm5}: new reward, visit map 5, 3.5M steps, stage starts as in Tab.~\ref{tab:csruns} \\
+            PPO       & 4 environments with \code{n\_steps} 9728: 38{,}912 samples per update as in \code{cs\_vm5} \\
+            Seeds     & 0--8 for every variant (16 variants $\times$ 9 = 144 runs)                                     \\
+            Benchmark & \code{final\_model.zip}, benchmark v2, 200 maps per type                                       \\
+            Time      & about 4.8\,h per run ($\approx$213 steps/s) incl.\ benchmark; 6 runs in parallel (30 cores);
+                        2 Dec 21:25 to 7 Dec evening                                                                   \\
+            \bottomrule
+      \end{tabularx}
+      \caption{Settings of the weight sweep \code{csw}. With 4 instead of 19
+            environments one core makes about 44 instead of 21 steps/s, because the PPO
+            update runs on one thread.}
+      \label{tab:cswsetup}
+\end{table}
+
+\begin{table}[H]
+      \centering\small
+      \begin{tabular}{@{}l l c c c c r r c c@{}}
+            \toprule
+                                   &                           & \multicolumn{3}{c}{Goal rate} & R+R    &           &       & \multicolumn{2}{c}{Rooms} \\
+            Variant                & Change                    & random & rooms & maze         & mean   & $\Delta$  & $t$   & coll. & t-out         \\
+            \midrule
+            \code{control}         & --                        & 76.4   & 40.9  & 11.4         & 58.7   & --        & --    & 18.6  & 40.4          \\
+            \midrule
+            \code{stallend75}      & stall end $-25\to-75$     & 78.6   & \textbf{50.8} & 14.5 & \textbf{64.7} & $+6.0$ & 1.4 & 20.5 & 28.7     \\
+            \code{stall0.06}       & stall $-0.02\to-0.06$     & \textbf{80.7} & 48.2 & 15.4  & 64.4   & $+5.8$    & 1.8   & 16.3  & 35.4          \\
+            \code{prox0.3}         & proximity $-0.1\to-0.3$   & 79.9   & 44.9  & \textbf{15.8} & 62.4  & $+3.7$    & 1.4   & 15.7  & 39.4          \\
+            \code{progress3}       & progress $10\to3$         & 79.7   & 44.5  & 13.3         & 62.1   & $+3.4$    & 0.9   & 16.9  & 38.6          \\
+            \code{stall0}          & stall $-0.02\to0$         & 79.2   & 43.6  & 10.7         & 61.4   & $+2.7$    & 0.9   & 13.0  & 43.4          \\
+            \code{coll15}          & collision $-50\to-15$     & 77.6   & 44.4  & 10.1         & 61.0   & $+2.3$    & 0.8   & 35.6  & 19.9          \\
+            \code{goal10}          & goal $30\to10$            & 78.0   & 43.6  & 12.3         & 60.8   & $+2.1$    & 0.7   & 17.7  & 38.8          \\
+            \code{time0}           & time $-0.01\to0$          & 78.6   & 42.8  & 12.8         & 60.7   & $+2.0$    & 0.7   & 16.2  & 41.0          \\
+            \code{goal100}         & goal $30\to100$           & 77.3   & 42.1  & 11.9         & 59.7   & $+1.0$    & 0.3   & 19.1  & 38.8          \\
+            \code{time0.03}        & time $-0.01\to-0.03$      & 77.6   & 41.6  & 12.4         & 59.6   & $+0.9$    & 0.3   & 15.9  & 42.5          \\
+            \code{progress30}      & progress $10\to30$        & 77.2   & 40.3  & 13.3         & 58.8   & $+0.1$    & 0.0   & 20.9  & 38.8          \\
+            \code{stallend8}       & stall end $-25\to-8$      & 76.9   & 40.5  & 11.7         & 58.7   & $0.0$     & 0.0   & 17.0  & 42.5          \\
+            \code{prox0}           & proximity $-0.1\to0$      & 75.7   & 40.2  & 10.9         & 57.9   & $-0.8$    & $-0.3$ & 17.3 & 42.5          \\
+            \code{vm0}             & no visit map              & 74.6   & 39.4  & 9.1          & 57.0   & $-1.7$    & $-0.7$ & 16.9 & 43.7          \\
+            \code{coll150}         & collision $-50\to-150$    & 72.3   & 34.1  & 6.1          & 53.2   & $-5.5$    & $-1.1$ & 13.2 & \textbf{52.7} \\
+            \bottomrule
+      \end{tabular}
+      \caption{Weight sweep \code{csw}: mean over 9 seeds in \%. ``R+R'' is the mean
+            goal rate of random maps and rooms, $\Delta$ its difference to the control
+            and $t = \Delta$ / its standard error (Welch); $|t| \ge 2$ would be about
+            $p < 0.05$. The last two columns are the collision and timeout rates in
+            rooms. Sorted by R+R.}
+      \label{tab:cswresults}
+\end{table}
+
+\begin{figure}[H]
+      \centering
+      \includegraphics[width=\textwidth]{figures/sweep_csw.png}
+      \caption{Weight sweep \code{csw}. Left three panels: goal rate of every seed
+            (grey), mean $\pm$ 2 standard errors (blue) and the control mean $\pm$ 2
+            standard errors (dashed line and band). Right: outcomes in rooms, mean over
+            the seeds.}
+      \label{fig:cswsweep}
+\end{figure}
+
+\paragraph{Observations.}
+\begin{itemize}[leftmargin=*]
+      \item \textbf{Seed noise is much smaller than with the old reward.} The control
+            seeds lie between 47\% and 70\% (sd 6.2 points); in Part~IV two seeds of the
+            control differed by 37 points. No seed stopped moving.
+      \item \textbf{No single change is a clear improvement.} With 9 seeds a
+            difference of about 6--8 points would be needed for $|t| \ge 2$; the best
+            variants reach $t = 1.4$--1.8.
+      \item \textbf{A more expensive stall helps most, mostly in rooms.}
+            \code{stallend75} (+9.9 points in rooms) and \code{stall0.06} (+7.3) both
+            make waiting without progress cost more. \code{stallend75} lowers the
+            timeouts in rooms from 40\% to 29\%, at the cost of a little more collisions.
+            Its seeds vary the most (sd 11.3).
+      \item \textbf{The collision penalty works in both directions.} With $-15$ the
+            robot crashes instead of waiting (rooms: 36\% collisions, 20\% timeouts),
+            with the same goal rate. With $-150$ it waits more (53\% timeouts) and
+            reaches the goal less often. \code{coll150} is the only change that is the
+            worst or near the worst in both sweeps (Part~IV and here).
+      \item \textbf{The new reward does not depend on a fine tuning of the progress
+            weight.} \code{progress3} was the worst variant of Part~IV (1.8\%), here it
+            is at the level of the control. The stall terms keep the robot moving even
+            with a weak progress signal.
+      \item \textbf{Memory.} \code{vm0} is 1.7 points below the control, within the
+            noise. At 3.5M steps the visit map does not help measurably; the maze, where
+            it should help most, is still at 9--11\%.
+      \item \textbf{All variants are under-trained.} The maze stays at 6--16\% for every
+            variant, and rooms at 34--51\%. The differences may grow or vanish with
+            longer training.
+\end{itemize}
+
+% ======================================================================
+\section{Next steps}
+% ======================================================================
+\begin{enumerate}[leftmargin=*]
+      \item Continue the most promising models overnight (e.g.\ the median seeds of
+            \code{control}, \code{stall0.06} and \code{stallend75}) on the last stage,
+            to see whether the differences stay with longer training.
+      \item A combination of \code{stall0.06} and \code{stallend75} would make the worst
+            stall cost $-99.4$, more than a collision ($-50$). A milder combination (e.g.\
+            stall $-0.04$, stall end $-35$: $-53$) keeps a stall cheaper than a
+            collision only if the collision penalty also rises a little.
+      \item The maze stays the hardest map type for every reward; longer training is
+            needed before reward changes for the maze can be judged.
+\end{enumerate}
+
 \section{DO TO}
 \begin{itemize}
       \item dołozenie aby trening modelu douczał poprzedni model
