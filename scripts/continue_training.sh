@@ -10,8 +10,8 @@
 #   tail -f runs/_logs/cs_vm5_s0_cont.log
 #
 # What is kept from the model: weights, optimizer state, step counter, PPO hyperparameters
-# (learning rate, gamma, ...), visit map (read from the number of inputs). The reward is the default
-# of nav_env.REWARD, as in cs_vm5_s0. What changes:
+# (learning rate, gamma, ...), visit map (read from the number of inputs). The reward is read from the model's config.json
+#                     , as in cs_vm5_s0. What changes:
 #   --stage -1        whole run on the last stage (with --init-model and no --stage the curriculum
 #                     would start again from the easiest stage)
 #   --n-steps 1024    with 39 envs: 39,936 samples per PPO update, about the same as cs_vm5_s0
@@ -49,6 +49,12 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 [ $((N_ENVS + 1)) -le "$MAX_CORES" ] || die "N_ENVS=$N_ENVS + main process > MAX_CORES=$MAX_CORES"
 [ $((N_STEPS * N_ENVS % BATCH)) -eq 0 ] || die "batch $BATCH does not divide n_steps x n_envs = $((N_STEPS * N_ENVS))"
 [ -e "runs/$RUN" ] && die "runs/$RUN already exists (choose RUN=... or remove it)"
+# Reward weights of the model's own run (reward_overrides in config.json next to the model),
+# e.g. "stall=-0.06"; REWARD="..." overrides them, REWARD="" = default nav_env.REWARD
+if [ -z "${REWARD+x}" ]; then
+  REWARD=$($PY -c "import json, sys; c = json.load(open(sys.argv[1])); print(' '.join(f'{k}={v}' for k, v in c.get('reward_overrides', {}).items()))" "$(dirname "$INIT")/config.json" 2>/dev/null)
+fi
+REWARD_ARGS=(); [ -n "$REWARD" ] && REWARD_ARGS=(--reward $REWARD)
 mkdir -p runs/_logs
 
 LOG=runs/_logs/$RUN.log
@@ -56,6 +62,7 @@ say() { echo "$*" | tee -a "$LOG"; }
 t0=$(date +%s)
 deadline=$((t0 + TOTAL_MINUTES * 60))
 left() { echo $((deadline - $(date +%s))); }
+say "    reward: ${REWARD:-default (nav_env.REWARD)}"
 
 # steps and inputs of a model .zip, read without loading the network
 model_info() { $PY -c "from tb3_nav.benchmark import model_info; i = model_info('$1'); print(i['num_timesteps'], i['n_inputs'])"; }
@@ -74,7 +81,7 @@ say "    $N_ENVS envs, n_steps $N_STEPS ($((N_STEPS * N_ENVS)) samples per updat
 say "    checkpoints every $SAVE_FREQ steps, benchmarks with $BENCH_WORKERS workers, all done by $(date -d @$deadline '+%T')"
 
 # nice: shared machine, other users' jobs go first
-if ! nice -n 10 $PY -m tb3_nav.train_ppo --init-model "$INIT" --run-name "$RUN" --seed "$SEED" \
+if ! nice -n 10 $PY -m tb3_nav.train_ppo --init-model "$INIT" --run-name "$RUN" --seed "$SEED" "${REWARD_ARGS[@]}" \
     --stage -1 --timesteps "$STEPS" --max-minutes "$TRAIN_MINUTES" --n-envs "$N_ENVS" \
     --n-steps "$N_STEPS" --batch-size "$BATCH" \
     --save-freq "$SAVE_FREQ" --eval-freq 1000000 --eval-episodes 30 >> "$LOG" 2>&1; then
