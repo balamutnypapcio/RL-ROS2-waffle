@@ -1,0 +1,98 @@
+{
+  "args": {
+    "timesteps": 6000000,
+    "n_envs": 4,
+    "seed": 1,
+    "run_name": "csw_control_s2_cont",
+    "out": "/home/mtulewic/RL-ROS2-waffle/runs",
+    "save_freq": 1000000,
+    "eval_freq": 1000000,
+    "eval_episodes": 30,
+    "init_model": "runs/_csw/csw_control_s2/final_model.zip",
+    "stage": -1,
+    "reward": [],
+    "stage_starts": null,
+    "advance_success": 0.5,
+    "stage_force_factor": 3.0,
+    "visit_map": null,
+    "max_minutes": 660.0,
+    "learning_rate": null,
+    "n_steps": 9728,
+    "batch_size": 256,
+    "n_epochs": null,
+    "gamma": null,
+    "gae_lambda": null,
+    "clip_range": null,
+    "ent_coef": null,
+    "vf_coef": null,
+    "max_grad_norm": null
+  },
+  "stages": [
+    {
+      "mode": [
+        "random",
+        "rooms",
+        "rooms",
+        "maze",
+        "maze"
+      ],
+      "n_obstacles": [
+        7,
+        12
+      ],
+      "min_dist_cells": 5,
+      "max_steps": 2500
+    }
+  ],
+  "stage_starts": [
+    0
+  ],
+  "stats_window": 100,
+  "advance_success": 0.5,
+  "stage_force_factor": 3.0,
+  "max_minutes": 660.0,
+  "ppo": {
+    "learning_rate": 0.0003,
+    "n_steps": 9728,
+    "batch_size": 256,
+    "n_epochs": 10,
+    "gamma": 0.995,
+    "gae_lambda": 0.95,
+    "clip_range": 0.2,
+    "ent_coef": 0.005,
+    "vf_coef": 0.5,
+    "max_grad_norm": 0.5,
+    "policy_kwargs": {
+      "net_arch": {
+        "pi": [
+          256,
+          256
+        ],
+        "vf": [
+          256,
+          256
+        ]
+      }
+    }
+  },
+  "ppo_overrides": {
+    "n_steps": 9728,
+    "batch_size": 256
+  },
+  "start_timesteps": 3502080,
+  "reward": {
+    "progress": 10,
+    "time": -0.01,
+    "goal": 30,
+    "collision": -50,
+    "proximity": -0.1,
+    "stall": -0.02,
+    "stall_end": -25
+  },
+  "reward_overrides": {},
+  "visit_map": 5,
+  "stage_changes": [],
+  "end_timesteps": 9533440,
+  "stopped_by": "timesteps",
+  "wall_minutes": 470.6
+}
