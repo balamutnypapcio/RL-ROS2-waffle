@@ -1165,18 +1165,92 @@ panamint, the model of the median seed of each variant is in \code{runs/\_csw/}.
 \end{itemize}
 
 % ======================================================================
+\section{Continued training of the best variants (8--9 Dec)}
+% ======================================================================
+
+\paragraph{23. Reward of the model when continuing (\code{continue\_training.sh}).}
+The reward weights are not stored in the model \code{.zip}. The script now reads
+them from \code{reward\_overrides} in the \code{config.json} next to the model,
+so a model trained with \code{stall\_end=-75} also continues with it
+(\code{REWARD=...} overrides them). The weights are printed at the start of the log.
+
+Two seeds of \code{control}, \code{stall0.06} and \code{stallend75} were continued:
+the median seed of the sweep and the seed second closest to the median. Each run
+continued for 6M more steps (3.5M$\to$9.5M) on the last stage only, with its own
+reward, 4 environments with \code{n\_steps} 9728 as in the sweep, and seed~1 for
+the maps. The six runs ran in parallel on 30 cores and took 490--508\,min each,
+including two benchmarks (5.5M checkpoint and final model).
+
+\begin{table}[H]
+      \centering\small
+      \begin{tabular}{@{}l c c c c c c c@{}}
+            \toprule
+                                           & \multicolumn{3}{c}{R+R goal rate} & \multicolumn{3}{c}{9.5M goal rate} & Maze \\
+            Run                            & 3.5M & 5.5M & 9.5M             & random & rooms & maze              & coll.\ / t-out \\
+            \midrule
+            \code{control\_s2\_cont}       & 58.5 & 64.8 & 63.0             & 78     & 48    & \textbf{30}       & 46 / 24 \\
+            \code{control\_s0\_cont}       & 58.0 & 67.2 & 74.2             & 86     & 62    & 24                & 56 / 20 \\
+            \code{stall0.06\_s2\_cont}     & 65.2 & 64.0 & 67.2             & 80     & 54    & 21                & 44 / 34 \\
+            \code{stall0.06\_s1\_cont}     & 65.5 & 61.0 & 68.8             & 86     & 51    & 20                & 64 / 17 \\
+            \code{stallend75\_s7\_cont}    & 64.0 & 66.8 & \textbf{79.0}    & 90     & \textbf{68} & 23          & 68 / 8 \\
+            \code{stallend75\_s4\_cont}    & 69.0 & 75.5 & 77.5             & \textbf{91} & 64 & \textbf{30}       & 62 / 8 \\
+            \midrule
+            \code{world2\_s0} (old reward, 37M) & \multicolumn{2}{c}{--} & 83.5 & 90  & 77    & 33                & 28 / 39 \\
+            \bottomrule
+      \end{tabular}
+      \caption{Continued runs (\code{csw\_<variant>\_s<seed>\_cont}), goal rate in \%.
+            R+R = mean of random maps and rooms. The 3.5M column is the sweep model the
+            run started from. Results: \code{tests/benchmark/csw\_*\_cont\_5.5M} and
+            \code{\_9.5M}.}
+      \label{tab:cswcont}
+\end{table}
+
+\begin{table}[H]
+      \centering\small
+      \begin{tabular}{@{}l c c c c@{}}
+            \toprule
+            Variant (mean of 2 seeds) & R+R 3.5M & R+R 9.5M & Gain   & All map types 9.5M \\
+            \midrule
+            \code{control}            & 58.3     & 68.6     & $+10.3$ & 55.0 \\
+            \code{stall0.06}          & 65.4     & 68.0     & $+2.6$  & 52.1 \\
+            \code{stallend75}         & 66.5     & \textbf{78.3} & $+11.8$ & \textbf{60.9} \\
+            \bottomrule
+      \end{tabular}
+      \caption{Continued runs, mean of the two seeds of each variant (goal rate in \%).}
+      \label{tab:cswcontmean}
+\end{table}
+
+\paragraph{Observations.}
+\begin{itemize}[leftmargin=*]
+      \item \textbf{\code{stallend75} stays the best variant.} Both seeds (79.0\% and
+            77.5\%) are above both control seeds (63.0\% and 74.2\%) on random maps and
+            rooms. On random maps they reach 90--91\%, the level of \code{world2\_s0}
+            after 37M steps, with about 4 times fewer steps. In rooms (64--68\% vs 77\%)
+            and in the maze (23--30\% vs 33\%) \code{world2\_s0} is still better.
+      \item \textbf{The gain of \code{stall0.06} disappears.} It was 7 points above the
+            control at 3.5M; after 9.5M the control has caught up (68.0\% vs 68.6\%).
+      \item \textbf{The new reward keeps learning.} The control gains 10 points in 6M
+            more steps, so longer runs are worth it.
+      \item \textbf{Weak point of \code{stallend75}: collisions in the maze.} Only 8\%
+            of the maze episodes end with a timeout, but 62--68\% with a collision (control:
+            46--56\%). The robot does not wait any more, but it does not find the way
+            either.
+      \item Only two seeds per variant, but the direction agrees with the sweep, where
+            \code{stallend75} was already the best variant at 3.5M.
+\end{itemize}
+
+% ======================================================================
 \section{Next steps}
 % ======================================================================
 \begin{enumerate}[leftmargin=*]
-      \item Continue the most promising models overnight (e.g.\ the median seeds of
-            \code{control}, \code{stall0.06} and \code{stallend75}) on the last stage,
-            to see whether the differences stay with longer training.
-      \item A combination of \code{stall0.06} and \code{stallend75} would make the worst
-            stall cost $-99.4$, more than a collision ($-50$). A milder combination (e.g.\
-            stall $-0.04$, stall end $-35$: $-53$) keeps a stall cheaper than a
-            collision only if the collision penalty also rises a little.
-      \item The maze stays the hardest map type for every reward; longer training is
-            needed before reward changes for the maze can be judged.
+      \item Train \code{stallend75} longer (e.g.\ to 20M steps) with both seeds, next to
+            the control, to see whether the gain stays and whether it reaches
+            \code{world2\_s0} in rooms and in the maze.
+      \item Collisions in the maze: look at the maze episodes of
+            \code{stallend75\_s7\_cont} (\code{tb3-play --mode maze}) before changing
+            the reward again.
+      \item A combination of \code{stall0.06} and \code{stallend75} is not needed any
+            more: \code{stall0.06} brings nothing after longer training.
 \end{enumerate}
 
 \section{DO TO}
