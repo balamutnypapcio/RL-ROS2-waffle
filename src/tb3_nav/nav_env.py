@@ -41,6 +41,7 @@ GOAL_REWARD = 30
 COLLISION_PENALTY = -50
 STALL_PENALTY = -0.02  # reward per step after STALL_GRACE steps without a new path record
 STALL_END_PENALTY = -25  # reward when the episode ends after STALL_LIMIT steps without a record
+EXPLORE_BONUS = 0  # reward for entering a grid cell for the first time in the episode
 # Default reward weights; a run can change any of them: NavEnv(reward={"goal": 100}) / tb3-train --reward goal=100
 REWARD = dict(
     progress=PROGRESS_SCALE,
@@ -50,12 +51,16 @@ REWARD = dict(
     proximity=PROXIMITY_PENALTY,
     stall=STALL_PENALTY,
     stall_end=STALL_END_PENALTY,
+    explore=EXPLORE_BONUS,
 )
 
 # Stagnation: counted from the last new record of the path distance (not from the last step forward)
 RECORD_EPS = 0.02  # [m] a new record must beat the best path distance by more than this
 STALL_GRACE = 60  # steps (3 s) without a record before the stall penalty starts
 STALL_LIMIT = 400  # steps (20 s) without a record that end the episode (outcome "stall")
+# explore=True (unknown map): stagnation is counted from the last NEW CELL instead. One cell takes ~54 steps
+# at full speed, so 800 steps let the robot drive back ~14 cells out of a dead end before the episode ends.
+EXPLORE_STALL_LIMIT = 800
 
 # Path distance field (reward only): PATH_SUB x PATH_SUB nodes per cell (0.1 m at cell 0.7 m), odd so the
 # cell center is a node. Moves: 8 neighbours + knight moves, (d_row, d_col, length in nodes).
@@ -89,15 +94,15 @@ def visit_map_size(n_inputs: int, n_rays: int = 36) -> int:
     return side
 
 
-def worst_stall_cost(weights: dict) -> float:
-    """Total reward of the worst way to get stuck: no record for STALL_LIMIT steps, then the stall end.
+def worst_stall_cost(weights: dict, limit: int = STALL_LIMIT) -> float:
+    """Total reward of the worst way to get stuck: no record for `limit` steps, then the stall end.
 
     Must stay smaller in magnitude than the collision penalty, otherwise driving into a wall
     is the cheaper way out of a dead end. With the default weights: 400 x -0.01 + 340 x -0.02 - 25 = -35.8.
     """
     return (
-        STALL_LIMIT * weights["time"]
-        + (STALL_LIMIT - STALL_GRACE) * weights["stall"]
+        limit * weights["time"]
+        + (limit - STALL_GRACE) * weights["stall"]
         + weights["stall_end"]
     )
 
@@ -114,6 +119,11 @@ class NavEnv(gym.Env):
                   visit_map x visit_map cells around the robot, turned with the robot (row 0 = farthest
                   ahead, column 0 = farthest left), 0 outside the arena]
                  New inputs are appended at the end, so models without them can use obs[:n_inputs].
+    explore=True (the map is unknown to the robot): the stall counter, and so the stall input, penalty and
+                 episode end, counts steps since the robot last entered a cell it had not visited in this
+                 episode (limit EXPLORE_STALL_LIMIT). The robot can measure that itself. With explore=False
+                 the counter uses the path distance around the walls, which a real robot without a map
+                 does not know. The path distance is then used only in the progress reward (training).
     Episode end: goal, collision, stall (STALL_LIMIT steps without a path record, only with
                  stall_terminate=True) or the step limit (truncation, outcome "timeout").
     """
@@ -132,6 +142,7 @@ class NavEnv(gym.Env):
         reward: dict | None = None,
         stall_terminate: bool = True,
         visit_map: int = 0,
+        explore: bool = False,
     ):
         super().__init__()
         if visit_map < 0 or (visit_map > 0 and (visit_map % 2 == 0 or visit_map < 3)):
@@ -143,11 +154,12 @@ class NavEnv(gym.Env):
                 f"unknown reward weights {unknown}, allowed: {list(REWARD)}"
             )
         self.reward = {**REWARD, **(reward or {})}
-        if stall_terminate and abs(worst_stall_cost(self.reward)) >= abs(
-            self.reward["collision"]
-        ):
+        self.explore = explore
+        self.stall_limit = EXPLORE_STALL_LIMIT if explore else STALL_LIMIT
+        stall_cost = worst_stall_cost(self.reward, self.stall_limit)
+        if stall_terminate and abs(stall_cost) >= abs(self.reward["collision"]):
             warnings.warn(
-                f"getting stuck costs up to {worst_stall_cost(self.reward):.1f}, "
+                f"getting stuck costs up to {stall_cost:.1f}, "
                 f"not less than a collision ({self.reward['collision']}): crashing is the cheaper way out",
                 stacklevel=2,
             )
@@ -213,6 +225,7 @@ class NavEnv(gym.Env):
         # memory: how many times the robot entered each grid cell [row, col] in this episode
         self.visits = np.zeros((self.placer.grid_size, self.placer.grid_size), dtype=np.int32)
         self.robot_cell = None
+        self.entered_new_cell = False  # in the last step: first visit of a cell in this episode
         # window offsets in the robot frame [m]: row 0 = farthest ahead, column 0 = farthest left
         half = visit_map // 2
         ahead, left = np.meshgrid(
@@ -345,7 +358,7 @@ class NavEnv(gym.Env):
         omega = omega / self.controller.max_turn
 
         # the episode ends when this reaches 1 (stall_terminate), so the policy must see it
-        stall = min(self.steps_since_record / STALL_LIMIT, 1.0)
+        stall = min(self.steps_since_record / self.stall_limit, 1.0)
         return np.concatenate(
             [
                 lidar_scan,
@@ -368,7 +381,9 @@ class NavEnv(gym.Env):
     def _update_visits(self) -> None:
         """Count a visit when the robot enters a new cell (staying in a cell is not a new visit)."""
         cell = self._cell_of(self._robot_pose()[0])
+        self.entered_new_cell = False
         if cell is not None and cell != self.robot_cell:
+            self.entered_new_cell = bool(self.visits[cell] == 0)
             self.visits[cell] += 1
             self.robot_cell = cell
 
@@ -391,12 +406,15 @@ class NavEnv(gym.Env):
         return window
 
     def _update_path_state(self) -> None:
-        """Path progress of the last step and the stall counter (steps since the last path record)."""
+        """Path progress of the last step and the stall counter (steps since the last path record,
+        or since the last new cell with explore=True)."""
         path_dist = self._path_dist()
         self.path_progress = self.prev_path_dist - path_dist  # < 0 when the robot drives away
         self.prev_path_dist = path_dist
-        if path_dist < self.best_path_dist - RECORD_EPS:
+        record = path_dist < self.best_path_dist - RECORD_EPS
+        if record:
             self.best_path_dist = path_dist
+        if self.entered_new_cell if self.explore else record:
             self.steps_since_record = 0
         else:
             self.steps_since_record += 1
@@ -407,6 +425,8 @@ class NavEnv(gym.Env):
         reward = w["progress"] * self.path_progress + w["time"] + self._proximity_penalty()
         if self.steps_since_record > STALL_GRACE:
             reward += w["stall"]
+        if self.entered_new_cell:
+            reward += w["explore"]
         if self._goal_reached():
             reward += w["goal"]
         elif self._collided():
@@ -430,7 +450,7 @@ class NavEnv(gym.Env):
 
     def _stalled(self) -> bool:
         """True when the robot has not set a path record for STALL_LIMIT steps (and stalls end episodes)."""
-        return self.stall_terminate and self.steps_since_record >= STALL_LIMIT
+        return self.stall_terminate and self.steps_since_record >= self.stall_limit
 
     def _get_info(self) -> dict:
         """Extra data for debugging / evaluation (not seen by the policy)."""

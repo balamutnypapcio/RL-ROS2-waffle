@@ -217,6 +217,13 @@ def parse_args() -> argparse.Namespace:
         "the one of --init-model when continuing",
     )
     parser.add_argument(
+        "--explore",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="unknown map: the stall counter uses new cells instead of the path around the walls "
+        "(see NavEnv). Default: off for a new model, the setting of --init-model when continuing",
+    )
+    parser.add_argument(
         "--max-minutes",
         type=float,
         default=None,
@@ -402,19 +409,22 @@ def main() -> None:
 
     # Visit map (memory): the env must give the model exactly the inputs it was built for
     visit_map = args.visit_map or 0
+    explore = bool(args.explore)
     if init_model:
-        model_visit_map = visit_map_size(
-            PPO.load(init_model, device="cpu").observation_space.shape[0]
-        )
+        old_model = PPO.load(init_model, device="cpu")
+        model_visit_map = visit_map_size(old_model.observation_space.shape[0])
+        if args.explore is None:
+            explore = getattr(old_model, "explore", False)
         if args.visit_map is not None and visit_map != model_visit_map:
             raise SystemExit(
                 f"{init_model} has visit map {model_visit_map or 'off'}, can't change it to --visit-map {visit_map}"
             )
         visit_map = model_visit_map
-    env_kwargs = dict(reward=reward, visit_map=visit_map)
+    env_kwargs = dict(reward=reward, visit_map=visit_map, explore=explore)
 
     print(f"Reward: { ({**REWARD, **reward}) }  (changed: {reward or 'nothing'})")
     print(f"Visit map: {f'{visit_map}x{visit_map}' if visit_map else 'off'}")
+    print(f"Explore (stall counted from new cells): {'on' if explore else 'off'}")
     curriculum = CurriculumCallback(
         stages,
         starts=stage_starts,
@@ -490,6 +500,9 @@ def main() -> None:
             **{**PPO_KWARGS, **overrides},
         )
 
+    # Saved inside the model .zip: the benchmark and the player build the same stall input from it
+    model.explore = explore
+
     # Save all settings of this run, so runs can be compared and repeated later.
     # "ppo" = the values the model really trains with, "ppo_overrides" = what was changed by hand.
     config = dict(
@@ -506,6 +519,7 @@ def main() -> None:
         reward={**REWARD, **reward},
         reward_overrides=reward,
         visit_map=visit_map,
+        explore=explore,
     )
     config_path = run_dir / "config.json"
     config_path.write_text(json.dumps(config, indent=2, default=str))

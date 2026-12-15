@@ -3,6 +3,7 @@
 Usage:
     tb3-bench runs/stall_seed0/model_3M.zip --name stall_s0_3M
     tb3-bench --compare-only          (only redraw the comparison of all saved results)
+    tb3-bench <model.zip> --name <name> --seed-offset 30000 --episodes 400     (other maps, own folder)
 
 Results of one model go to tests/benchmark/<name>/:
     episodes.csv      one row per episode (map type, seed, outcome, steps, ...)
@@ -65,22 +66,36 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--out",
         type=Path,
-        default=BENCH_DIR,
-        help="results folder (default: tests/benchmark)",
+        default=None,
+        help="results folder (default: tests/benchmark, or tests/benchmark/_seed<N> with --seed-offset N)",
+    )
+    parser.add_argument(
+        "--seed-offset",
+        type=int,
+        default=SEED_OFFSET,
+        help=f"map seeds start here (default: {SEED_OFFSET}, the standard maps); another value = other maps, "
+        "to check that a model is not just lucky on the standard ones",
     )
     parser.add_argument(
         "--compare-only", action="store_true", help="only redraw comparison.png"
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.out is None:
+        # other maps get their own folder, so they never mix with the standard comparison
+        standard = args.seed_offset == SEED_OFFSET
+        args.out = BENCH_DIR if standard else BENCH_DIR / f"_seed{args.seed_offset}"
+    return args
 
 
 # ----------------------------- driving (runs in worker processes) -------------------------
 _model = None  # every worker process loads its own copy of the model ...
 _envs = {}  # ... and keeps one environment per map type
+_seed_offset = SEED_OFFSET
 
 
-def _init_worker(model_path: str) -> None:
-    global _model
+def _init_worker(model_path: str, seed_offset: int = SEED_OFFSET) -> None:
+    global _model, _seed_offset
+    _seed_offset = seed_offset
     import torch
 
     torch.set_num_threads(1)  # many processes, so one thread each
@@ -118,7 +133,11 @@ def run_episode(task: tuple[str, int]) -> dict:
     if mode not in _envs:
         # no stall end: episodes end only with goal / collision / timeout, as in older benchmarks
         _envs[mode] = NavEnv(
-            mode=mode, **TESTS[mode], stall_terminate=False, visit_map=visit_map_size(n_inputs)
+            mode=mode,
+            **TESTS[mode],
+            stall_terminate=False,
+            visit_map=visit_map_size(n_inputs),
+            explore=getattr(_model, "explore", False),
         )
         if n_inputs > _envs[mode].observation_space.shape[0]:
             raise SystemExit(
@@ -126,7 +145,7 @@ def run_episode(task: tuple[str, int]) -> dict:
             )
     env = _envs[mode]
 
-    obs, _ = env.reset(seed=SEED_OFFSET + episode)
+    obs, _ = env.reset(seed=_seed_offset + episode)
     start, goal = env._robot_pose()[0].copy(), env.goal_xy.copy()
     path = [start]
     while True:
@@ -404,7 +423,9 @@ def main() -> None:
     t0 = time.time()
     rows = []
     with Pool(
-        args.workers, initializer=_init_worker, initargs=(str(args.model),)
+        args.workers,
+        initializer=_init_worker,
+        initargs=(str(args.model), args.seed_offset),
     ) as pool:
         for i, row in enumerate(pool.imap_unordered(run_episode, tasks), start=1):
             rows.append(row)
@@ -427,7 +448,7 @@ def main() -> None:
         date=datetime.now().isoformat(timespec="seconds"),
         git_commit=git_commit(),
         episodes_per_mode=args.episodes,
-        seed_offset=SEED_OFFSET,
+        seed_offset=args.seed_offset,
         tests=TESTS,
         scene=scene_info(),
         model_info=model_info(args.model),

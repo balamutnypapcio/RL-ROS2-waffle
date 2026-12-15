@@ -6,6 +6,7 @@ from stable_baselines3.common.env_checker import check_env
 from tb3_nav.layout_generator import WALL
 from tb3_nav.make_scene import cell_center
 from tb3_nav.nav_env import (
+    EXPLORE_STALL_LIMIT,
     REWARD,
     STALL_GRACE,
     STALL_LIMIT,
@@ -346,3 +347,32 @@ def test_visit_window_is_zero_outside_the_arena():
     assert window[:, 4].sum() == 0  # 2 cells to the right = -y, outside
     assert window[4, :].sum() == 0  # 2 cells behind = -x, outside
     assert window[2, 2] == pytest.approx(1.0)
+
+
+def test_explore_counts_stall_from_new_cells_not_from_the_path():
+    env = NavEnv(visit_map=5, explore=True, reward={"explore": 2, "collision": -100})
+    env.reset(seed=0)
+    env.visits[:] = 0
+    env.robot_cell = None
+    bonus = []
+    for col, best in [(4, 0.0), (5, 0.0), (4, 100.0)]:  # new, new, back (a path record, but no new cell)
+        _put_robot(env, 4, col, 0.0)
+        env.best_path_dist = best
+        env.steps_since_record = 10
+        env._update_visits()
+        env._update_path_state()
+        with_bonus = env._compute_reward()
+        env.reward["explore"] = 0
+        bonus.append((env.steps_since_record, with_bonus - env._compute_reward()))
+        env.reward["explore"] = 2
+    assert bonus == [(0, pytest.approx(2)), (0, pytest.approx(2)), (11, pytest.approx(0))]
+
+
+def test_explore_stall_ends_at_its_own_limit():
+    env = NavEnv(**STAGES[2], explore=True, reward={"collision": -100})
+    env.reset(seed=3)
+    env.steps_since_record = EXPLORE_STALL_LIMIT - 2
+    ends = [env.step(np.zeros(2, dtype=np.float32))[2] for _ in range(2)]
+    assert ends == [False, True]
+    assert env.outcome == "stall"
+    assert abs(worst_stall_cost(REWARD, EXPLORE_STALL_LIMIT)) < 100

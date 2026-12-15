@@ -123,7 +123,10 @@ def main() -> None:
     # models with a visit map get an env with the same window
     n_inputs = model.observation_space.shape[0]
     env = NavEnv(
-        **stage, stall_terminate=not args.no_stall_end, visit_map=visit_map_size(n_inputs)
+        **stage,
+        stall_terminate=not args.no_stall_end,
+        visit_map=visit_map_size(n_inputs),
+        explore=getattr(model, "explore", False),
     )
     print(f"Stage {args.stage}: {stage}, visit map: {env.visit_map or 'off'}")
     if n_inputs > env.observation_space.shape[0]:
