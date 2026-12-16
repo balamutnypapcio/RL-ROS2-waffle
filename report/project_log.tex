@@ -1253,6 +1253,134 @@ including two benchmarks (5.5M checkpoint and final model).
             more: \code{stall0.06} brings nothing after longer training.
 \end{enumerate}
 
+% ======================================================================
+\section{Last training round (15--16 Dec)}
+% ======================================================================
+
+\paragraph{24. Reward variants overnight (\code{fin7\_*}, Maks).}
+Five runs continued the model with the best R+R,
+\code{csw\_stallend75\_s7\_cont} (9.5M), on the last stage, with seed~2 for the maps and a time limit of 450\,min. Each run changed the reward
+in a different way, using the best changes of the sweep (Table~\ref{tab:cswresults}) and
+the maze collisions of \code{stallend75}. With \code{stall\_end=-75}, getting stuck costs up
+to $-85.8$, which is more than a collision ($-50$).
+Four runs ran on panamint, each with 11 environments and \code{n\_steps} 3584 (39\,424
+samples per update, $\sim$300 steps/s). \code{fin7\_coll100} ran on the 8-core PC with
+19 environments and \code{n\_steps} 2048 ($\sim$1600 steps/s). It stopped at the 30M step
+limit after 353\,min.
+
+\paragraph{25. Explore mode (Jakub, \code{cfcea56}, branch \code{reward/explore-unknown-map}).}
+Until now the stall counter, which is also the last input of the policy, counted steps since
+the last record of the \emph{true path distance} around the walls. This is map information
+that a real robot does not have. With \code{--explore} the counter counts steps since the
+robot last entered a cell it had not visited in this episode, which the robot can measure
+itself. The limit is 800 steps instead of 400, so the robot can drive back out of a dead end.
+The path distance is now used only in the progress reward. A new reward weight
+\code{explore} pays for every new cell. The model stores the mode, so the benchmark and
+\code{tb3-play} use it automatically. Two runs continued \code{csw\_stallend75\_s4\_cont/best}
+for 10M more steps on Jakub's 8-core PC, with 8 environments and \code{n\_steps} 4864.
+
+\paragraph{26. Benchmark on new maps (Jakub, \code{scripts/bench\_new\_maps.sh}).}
+\code{tb3-bench --seed-offset 30000 --episodes 400} uses 1200 other maps than the standard
+benchmark (seed 20000, 600 maps). The results go to \code{tests/benchmark/\_seed30000/}. This
+shows whether a model was just lucky on the standard maps.
+
+\begin{table}[H]
+      \centering\small
+      \begin{tabular}{@{}l l l r@{}}
+            \toprule
+            Run                     & Start model                    & Reward (changes from the default)           & Steps \\
+            \midrule
+            \code{fin7\_base}       & \code{s7\_cont}    & \code{stall\_end} $-75$                      & 9.5$\to$17.4M \\
+            \code{fin7\_stall}      & \code{s7\_cont}    & \code{stall\_end} $-75$, \code{stall} $-0.06$ & 9.5$\to$17.5M \\
+            \code{fin7\_prox}       & \code{s7\_cont}    & \code{stall\_end} $-75$, \code{proximity} $-0.3$ & 9.5$\to$17.2M \\
+            \code{fin7\_all}        & \code{s7\_cont}    & \code{stall\_end} $-75$, \code{stall} $-0.06$, \code{proximity} $-0.3$ & 9.5$\to$17.3M \\
+            \code{fin7\_coll100}    & \code{s7\_cont}    & \code{stall\_end} $-75$, \code{collision} $-100$ & 9.5$\to$39.5M \\
+            \code{explore\_bonus}   & \code{s4\_cont/best} & explore mode, \code{collision} $-100$, \code{explore} $+2$ & $+10$M$\to$18.5M \\
+            \code{explore\_nobonus} & \code{s4\_cont/best} & explore mode, \code{collision} $-100$       & $+10$M$\to$18.5M \\
+            \bottomrule
+      \end{tabular}
+      \caption{Runs of 15--16 Dec. Start models: \code{s7\_cont} = \code{csw\_stallend75\_s7\_cont},
+            \code{s4\_cont/best} = \code{best\_model.zip} of \code{csw\_stallend75\_s4\_cont}. Default reward: progress 10, time $-0.01$, goal $+30$,
+            collision $-50$, proximity $-0.1$, stall $-0.02$, stall end $-25$, explore 0.}
+      \label{tab:finsetup}
+\end{table}
+
+\begin{table}[H]
+      \centering\small
+      \begin{tabular}{@{}l c c c c c c@{}}
+            \toprule
+            Model                               & Random & Rooms & Maze & R+R  & All 3 & Maze coll. \\
+            \midrule
+            \code{stallend75\_s7\_cont} (start) & 90     & 68    & 23   & 79.0 & 60.3  & 68.5 \\
+            \code{stallend75\_s4\_cont}         & 91     & 64    & 29.5 & 77.5 & 61.5  & 62.5 \\
+            \midrule
+            \code{fin7\_base} 11.5M             & 92     & 65.5  & 33   & 78.8 & 63.5  & 62.5 \\
+            \code{fin7\_base} 17.4M             & 91.5   & 72    & 19   & 81.8 & 60.8  & 78.5 \\
+            \code{fin7\_stall} 17.5M            & 88     & 71    & 15.5 & 79.5 & 58.2  & 78 \\
+            \code{fin7\_prox} 17.2M             & 85.5   & 61    & 19.5 & 73.2 & 55.3  & 73 \\
+            \code{fin7\_all} 17.3M              & 86     & 54    & 24.5 & 70.0 & 54.8  & 73.5 \\
+            \code{fin7\_coll100} 17.5M          & 79     & 50    & 17.5 & 64.5 & 48.8  & 70 \\
+            \code{fin7\_coll100} 36.5--38.5M    & 87.5--88.5 & 64--66.5 & 34--39 & 76.2--77.2 & 62.7--63.8 & 42--57.5 \\
+            \code{fin7\_coll100} 39.5M          & 89     & 62.5  & \textbf{38} & 75.8 & 63.2 & 42.5 \\
+            \midrule
+            \code{explore\_bonus} 18.5M         & \textbf{92} & \textbf{74} & 30 & \textbf{83.0} & \textbf{65.3} & \textbf{38} \\
+            \bottomrule
+      \end{tabular}
+      \caption{Standard benchmark (200 maps per type), goal rate and maze collisions in \%.
+            All 3 = mean of the three map types. \code{explore\_bonus} was benchmarked with the
+            code of the explore branch (\code{fe72035}).}
+      \label{tab:finstd}
+\end{table}
+
+\begin{table}[H]
+      \centering\small
+      \begin{tabular}{@{}l c c c c c c@{}}
+            \toprule
+            Model                               & Random & Rooms & Maze & R+R  & All 3 & Maze coll. \\
+            \midrule
+            \code{stallend75\_s7\_cont} 9.5M    & 87.3   & 53.0  & 20.0 & 70.2 & 53.4  & 70.3 \\
+            \code{stallend75\_s4\_cont} 9.5M    & 84.5   & 63.0  & 28.0 & 73.8 & 58.5  & 65.5 \\
+            \code{stallend75\_s4\_cont} best    & \textbf{90.5} & 65.5 & 29.2 & 78.0 & 61.7 & 65.5 \\
+            \code{control\_s0\_cont} 9.5M       & 87.5   & 59.8  & 22.5 & 73.7 & 56.6  & 52.2 \\
+            \code{fin7\_coll100} 39.5M          & 85.5   & 59.8  & \textbf{36.7} & 72.7 & 60.7 & 47.7 \\
+            \code{explore\_nobonus} 18.5M       & 81.5   & 62.3  & 19.3 & 71.9 & 54.4  & \textbf{31.5} \\
+            \code{explore\_bonus} 18.5M         & \textbf{90.5} & \textbf{75.2} & 30.5 & \textbf{82.8} & \textbf{65.4} & 39.0 \\
+            \midrule
+            \code{world2\_s0} (old reward, 37M) & 88.2   & 73.0  & 28.0 & 80.6 & 63.1  & 35.5 \\
+            \bottomrule
+      \end{tabular}
+      \caption{Benchmark on new maps (seed offset 30000, 400 maps per type), goal rate and
+            maze collisions in \%. Results: \code{tests/benchmark/\_seed30000/} on the explore
+            branch. \code{fin7\_coll100} was run with the same code.}
+      \label{tab:finnew}
+\end{table}
+
+\paragraph{Observations.}
+\begin{itemize}[leftmargin=*]
+      \item \textbf{Combined reward changes do not help.} \code{fin7\_prox} and
+            \code{fin7\_all} are 5--6 points below the start model. \code{fin7\_base} and
+            \code{fin7\_stall} improve rooms (71--72\%), but the maze drops to 15--19\% and its
+            collisions rise to 78\%.
+      \item \textbf{\code{collision=-100} needs long training.} At 17.5M it is the worst
+            variant (48.8\%). From 36.5M on, four checkpoints in a row reach 62.7--63.8\% and
+            the best maze of the new reward (34--39\%, collisions 42--57\% instead of ~70\%).
+            After a reward change, the value function first has to adapt.
+      \item \textbf{The standard maps flattered \code{s7}.} On the new maps
+            \code{stallend75\_s7\_cont} drops by 7 points (60.3$\to$53.4), while \code{s4}
+            stays almost the same. Differences of 2--3 points between models are within the
+            noise of one map set.
+      \item \textbf{\code{explore\_bonus} is the best model on both map sets} (65.3\% and
+            65.4\%). It is the first model with the new reward that beats \code{world2\_s0},
+            mainly in rooms (+2 to 15 points), with fewer maze collisions than \code{fin7}.
+            Without the bonus for new cells it is 11 points worse, so the bonus is what helps.
+      \item The explore mode also removes the map information from the observation,
+            which the earlier models had in the stall input.
+\end{itemize}
+
+\paragraph{Model for the tests.} \code{runs/explore\_bonus/final\_model.zip} (18.5M). It
+needs the code of the explore branch (\code{--explore} stored in the model), so this branch
+has to be merged before the tests.
+
 \section{DO TO}
 \begin{itemize}
       \item dołozenie aby trening modelu douczał poprzedni model
