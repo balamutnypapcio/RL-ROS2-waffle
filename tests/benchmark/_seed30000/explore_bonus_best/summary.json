@@ -1,0 +1,85 @@
+{
+  "info": {
+    "name": "explore_bonus_best",
+    "model": "/home/jakub/RL-ROS2-waffle/runs/explore_bonus/best_model.zip",
+    "date": "2026-12-16T03:03:57",
+    "git_commit": "cfcea56",
+    "episodes_per_mode": 400,
+    "seed_offset": 30000,
+    "tests": {
+      "random": {
+        "n_obstacles": [
+          7,
+          12
+        ],
+        "min_dist_cells": 5,
+        "max_steps": 1000
+      },
+      "rooms": {
+        "n_obstacles": [
+          7,
+          12
+        ],
+        "min_dist_cells": 5,
+        "max_steps": 1000
+      },
+      "maze": {
+        "n_obstacles": [
+          8,
+          15
+        ],
+        "min_dist_cells": 5,
+        "max_steps": 2500
+      }
+    },
+    "scene": {
+      "grid_size": 9,
+      "cell_size_m": 0.7,
+      "physics_timestep_s": 0.005,
+      "frame_skip": 10
+    },
+    "model_info": {
+      "num_timesteps": 18502080,
+      "n_inputs": 67
+    },
+    "duration_s": 326
+  },
+  "results": {
+    "random": {
+      "episodes": 400,
+      "goal_rate": 0.932,
+      "collision_rate": 0.045,
+      "timeout_rate": 0.022,
+      "goal_rate_visible": 1.0,
+      "goal_rate_hidden": 0.905,
+      "n_visible": 117,
+      "n_hidden": 283,
+      "median_steps_to_goal": 420.0,
+      "median_min_obstacle_dist_m": 0.259
+    },
+    "rooms": {
+      "episodes": 400,
+      "goal_rate": 0.725,
+      "collision_rate": 0.087,
+      "timeout_rate": 0.188,
+      "goal_rate_visible": 0.956,
+      "goal_rate_hidden": 0.696,
+      "n_visible": 45,
+      "n_hidden": 355,
+      "median_steps_to_goal": 519.0,
+      "median_min_obstacle_dist_m": 0.244
+    },
+    "maze": {
+      "episodes": 400,
+      "goal_rate": 0.285,
+      "collision_rate": 0.415,
+      "timeout_rate": 0.3,
+      "goal_rate_visible": 0.625,
+      "goal_rate_hidden": 0.278,
+      "n_visible": 8,
+      "n_hidden": 392,
+      "median_steps_to_goal": 651.5,
+      "median_min_obstacle_dist_m": 0.175
+    }
+  }
+}

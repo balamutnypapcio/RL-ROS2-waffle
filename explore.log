@@ -1,0 +1,120 @@
+nohup: ignoring input
+=== explore_bonus: training, start 2026-12-16 00:34:47, log: runs/_logs/explore_bonus.log
+=== explore_bonus_18.5M: 1200 maps, start 02:52:56
+  50/1200 episodes, 29 s
+  100/1200 episodes, 55 s
+  150/1200 episodes, 77 s
+  200/1200 episodes, 98 s
+  250/1200 episodes, 119 s
+  300/1200 episodes, 141 s
+  350/1200 episodes, 165 s
+  400/1200 episodes, 187 s
+  450/1200 episodes, 198 s
+  500/1200 episodes, 208 s
+  550/1200 episodes, 218 s
+  600/1200 episodes, 228 s
+  650/1200 episodes, 239 s
+  700/1200 episodes, 249 s
+  750/1200 episodes, 260 s
+  800/1200 episodes, 271 s
+  850/1200 episodes, 278 s
+  900/1200 episodes, 286 s
+  950/1200 episodes, 294 s
+  1000/1200 episodes, 301 s
+  1050/1200 episodes, 310 s
+  1100/1200 episodes, 317 s
+  1150/1200 episodes, 325 s
+  1200/1200 episodes, 332 s
+random  goal 90%  collision 8%  timeout 2%  | goal hidden: 87% of 283
+rooms   goal 75%  collision 8%  timeout 17%  | goal hidden: 72% of 355
+maze    goal 30%  collision 39%  timeout 30%  | goal hidden: 30% of 392
+=== explore_bonus_best: 1200 maps, start 02:58:30
+  50/1200 episodes, 26 s
+  100/1200 episodes, 52 s
+  150/1200 episodes, 72 s
+  200/1200 episodes, 91 s
+  250/1200 episodes, 114 s
+  300/1200 episodes, 136 s
+  350/1200 episodes, 155 s
+  400/1200 episodes, 178 s
+  450/1200 episodes, 189 s
+  500/1200 episodes, 200 s
+  550/1200 episodes, 210 s
+  600/1200 episodes, 221 s
+  650/1200 episodes, 231 s
+  700/1200 episodes, 241 s
+  750/1200 episodes, 253 s
+  800/1200 episodes, 263 s
+  850/1200 episodes, 271 s
+  900/1200 episodes, 279 s
+  950/1200 episodes, 287 s
+  1000/1200 episodes, 294 s
+  1050/1200 episodes, 303 s
+  1100/1200 episodes, 310 s
+  1150/1200 episodes, 318 s
+  1200/1200 episodes, 326 s
+random  goal 93%  collision 4%  timeout 2%  | goal hidden: 90% of 283
+rooms   goal 72%  collision 9%  timeout 19%  | goal hidden: 70% of 355
+maze    goal 28%  collision 42%  timeout 30%  | goal hidden: 28% of 392
+comparison of 8 results -> /home/jakub/RL-ROS2-waffle/tests/benchmark/_seed30000/comparison.png
+=== finished 03:03:59
+=== explore_nobonus: training, start 2026-12-16 03:03:59, log: runs/_logs/explore_nobonus.log
+=== explore_nobonus_18.5M: 1200 maps, start 05:22:52
+  50/1200 episodes, 30 s
+  100/1200 episodes, 55 s
+  150/1200 episodes, 79 s
+  200/1200 episodes, 106 s
+  250/1200 episodes, 137 s
+  300/1200 episodes, 165 s
+  350/1200 episodes, 190 s
+  400/1200 episodes, 215 s
+  450/1200 episodes, 226 s
+  500/1200 episodes, 236 s
+  550/1200 episodes, 247 s
+  600/1200 episodes, 258 s
+  650/1200 episodes, 269 s
+  700/1200 episodes, 280 s
+  750/1200 episodes, 291 s
+  800/1200 episodes, 301 s
+  850/1200 episodes, 308 s
+  900/1200 episodes, 317 s
+  950/1200 episodes, 326 s
+  1000/1200 episodes, 333 s
+  1050/1200 episodes, 342 s
+  1100/1200 episodes, 349 s
+  1150/1200 episodes, 357 s
+  1200/1200 episodes, 364 s
+random  goal 82%  collision 12%  timeout 6%  | goal hidden: 75% of 283
+rooms   goal 62%  collision 11%  timeout 27%  | goal hidden: 58% of 355
+maze    goal 19%  collision 32%  timeout 49%  | goal hidden: 18% of 392
+=== explore_nobonus_best: 1200 maps, start 05:28:58
+  50/1200 episodes, 29 s
+  100/1200 episodes, 56 s
+  150/1200 episodes, 78 s
+  200/1200 episodes, 101 s
+  250/1200 episodes, 126 s
+  300/1200 episodes, 156 s
+  350/1200 episodes, 181 s
+  400/1200 episodes, 204 s
+  450/1200 episodes, 215 s
+  500/1200 episodes, 226 s
+  550/1200 episodes, 237 s
+  600/1200 episodes, 248 s
+  650/1200 episodes, 259 s
+  700/1200 episodes, 270 s
+  750/1200 episodes, 281 s
+  800/1200 episodes, 291 s
+  850/1200 episodes, 299 s
+  900/1200 episodes, 307 s
+  950/1200 episodes, 316 s
+  1000/1200 episodes, 323 s
+  1050/1200 episodes, 331 s
+  1100/1200 episodes, 339 s
+  1150/1200 episodes, 346 s
+  1200/1200 episodes, 353 s
+random  goal 85%  collision 12%  timeout 4%  | goal hidden: 79% of 283
+rooms   goal 64%  collision 11%  timeout 26%  | goal hidden: 59% of 355
+maze    goal 18%  collision 36%  timeout 46%  | goal hidden: 17% of 392
+comparison of 10 results -> /home/jakub/RL-ROS2-waffle/tests/benchmark/_seed30000/comparison.png
+=== finished 05:34:55
+=== all finished 2026-12-16 05:34:55: tests/benchmark/_seed30000/comparison.png
